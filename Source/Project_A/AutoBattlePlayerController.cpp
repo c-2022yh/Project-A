@@ -225,6 +225,22 @@ bool AAutoBattlePlayerController::GetBoardClickHit(FHitResult& Hit)
     FVector RayDirection;
     if (!DeprojectMousePositionToWorld(RayOrigin, RayDirection)) return false;
 
+    // 유닛의 선택 캡슐을 먼저 확인해 바닥보다 위의 몸통/머리도 클릭할 수 있게 한다.
+    // 캡슐은 단순 충돌이며, 타일의 정확한 모양 판정은 아래 기존 복잡 충돌 경로를 유지한다.
+    FHitResult UnitHit;
+    FCollisionQueryParams UnitQuery(SCENE_QUERY_STAT(UnitBodySelection), false);
+    if (GetWorld() && GetWorld()->LineTraceSingleByChannel(
+        UnitHit, RayOrigin, RayOrigin + RayDirection * 100000.0f, ECC_Visibility, UnitQuery))
+    {
+        ABattleUnitBase* ClickedUnit = Cast<ABattleUnitBase>(UnitHit.GetActor());
+        const AAutoBattleGameMode* Mode = Cast<AAutoBattleGameMode>(UGameplayStatics::GetGameMode(this));
+        if (IsValid(ClickedUnit) && ClickedUnit->IsAlive() && IsValid(Mode) && Mode->BattleUnits.Contains(ClickedUnit))
+        {
+            Hit = UnitHit;
+            return true;
+        }
+    }
+
     FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(UnitSelection), true);
     if (const AAutoBattleGameMode* Mode = Cast<AAutoBattleGameMode>(UGameplayStatics::GetGameMode(this)))
         for (ABattleUnitBase* Unit : Mode->BattleUnits)
@@ -350,7 +366,17 @@ void AAutoBattlePlayerController::PlayerTick(float DeltaSeconds)
     else if (!IsPointerOverHUD())
     {
         FHitResult Hit;
-        if (GetHitResultUnderCursor(ECC_Visibility, true, Hit)) SlotActor = Hit.GetActor();
+        if (GetBoardClickHit(Hit)) SlotActor = Hit.GetActor();
+    }
+    // 캡슐에 마우스를 올린 경우에도 기존 UI가 같은 유닛/점유 칸을 조회하도록 변환한다.
+    if (ABattleUnitBase* HoveredUnit = Cast<ABattleUnitBase>(SlotActor); IsValid(HoveredUnit) && HoveredUnit->IsAlive())
+    {
+        SlotActor = HoveredUnit->CurrentTile;
+        if (!SlotActor)
+        {
+            for (ABenchTile* Slot : Board->BenchSlots)
+                if (IsValid(Slot) && Slot->OccupiedUnit == HoveredUnit) { SlotActor = Slot; break; }
+        }
     }
     HoveredTile = Cast<ABoardTile>(SlotActor);
     HoveredBenchSlot = Cast<ABenchTile>(SlotActor);

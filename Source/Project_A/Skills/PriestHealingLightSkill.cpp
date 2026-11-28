@@ -24,5 +24,7 @@ void UPriestHealingLightSkill::Execute_Implementation(ABattleUnitBase* Target, i
 
     // 성급별 기본 회복량 전체에 AP 비율을 곱한다. 최대 체력 제한은 공통 회복 함수에서 처리한다.
     const float Healing = HealingAt100AP * (OwnerUnit->FinalStats.AbilityPower / 100.f);
-    Target->ReceiveHealing(Healing, OwnerUnit);
+    const float Actual = Target->ReceiveHealing(Healing, OwnerUnit);
+    if (Actual > 0.f) PresentRelease(ActionId);
+    PresentHealing(Target, Actual);
 }

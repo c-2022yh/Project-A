@@ -8,6 +8,11 @@
 #include "../Skills/DirectionalMeleeSkills.h"
 #include "../Skills/ElementalistSkill.h"
 #include "../Skills/RaiderAmbushSkill.h"
+#include "../Presentation/SkillPresentationComponent.h"
+#include "Sound/SoundWave.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Engine/GameInstance.h"
@@ -59,6 +64,9 @@ namespace BoardMovementTests
             ABattleUnitBase* Unit = World->SpawnActor<ABattleUnitBase>();
             FString Error;
             if (!Unit->InitializeUnit(Handle, Team, 1, Error) || !Unit->PlaceOnTile(Tile)) return nullptr;
+            // 기존 이동/피해 검사는 즉시 착지 모드를 유지하고, 새 사라짐 검사는 시간을 명시한다.
+            for (UUnitSkillBase* Equipped : Unit->GetEquippedSkills())
+                if (auto* Ambush = Cast<URaiderAmbushSkill>(Equipped)) Ambush->VanishSeconds = 0.f;
             return Unit;
         }
         ABoardTile* Reservation(ABattleUnitBase* Unit) const
@@ -180,6 +188,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FElementalistMeteorTest, "ProjectA.Unit.Element
 bool FElementalistMeteorTest::RunTest(const FString& Parameters)
 {
     using namespace BoardMovementTests;
+    for (const bool bThreeStage : {false, true})
+    {
     FFixture F;
     ABattleUnitBase* Caster = F.Spawn(EBattleTeam::Player, F.Board->GetTile(0, 0), 20.f, UElementalistSkill::StaticClass());
     ABattleUnitBase* FrostTarget = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(3, 0));
@@ -202,13 +212,23 @@ bool FElementalistMeteorTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Starting ice lance raises the next mana threshold"), Caster->FinalStats.MaxMana, 100.f);
     TestTrue(TEXT("The first cast still releases ice lance"), Caster->CommitSkillEffect(FrostCast));
     Caster->FinishAction(FrostCast);
+    // 긴 캐스팅 중에도 유성 예약은 시전 시작부터 1.5초여야 한다.
+    Skill->bUseSeparateCastTiming = Skill->bUseSeparateCastMontages = bThreeStage;
+    Skill->WindupSeconds = 0.2f; Skill->CastingSeconds = 2.f; Skill->RecoverySeconds = 0.2f;
     Caster->CurrentTarget = Center;
     Caster->GainMana(100.f);
     if (!TestTrue(TEXT("Begins meteor in combat"), Caster->TryCastSkill())) return false;
     TestEqual(TEXT("Starting meteor restores the ice lance threshold"), Caster->FinalStats.MaxMana, 45.f);
-    TestFalse(TEXT("Meteor was already scheduled at cast start"), Caster->CommitSkillEffect(Caster->ActiveActionId));
+    if (bThreeStage)
+        TestFalse(TEXT("Animation commit still respects cast stages"), Caster->CommitSkillEffect(Caster->ActiveActionId));
+    else
+    {
+        TestTrue(TEXT("Animation commit acknowledges the already queued meteor"), Caster->CommitSkillEffect(Caster->ActiveActionId));
+        TestFalse(TEXT("Repeated commit cannot queue a second meteor"), Caster->CommitSkillEffect(Caster->ActiveActionId));
+    }
     Caster->Tick(0.8f);
-    TestTrue(TEXT("Caster can resume fighting before the meteor lands"), Caster->ActionState != EUnitActionState::Casting);
+    TestTrue(TEXT("Animation duration is independent of meteor delay"),
+        bThreeStage ? Caster->ActionState == EUnitActionState::Casting : Caster->ActionState != EUnitActionState::Casting);
     TestEqual(TEXT("No early meteor damage"), Center->CurrentHP, 1000.f);
 
     FUnitDamageRequest Fatal;
@@ -222,6 +242,7 @@ bool FElementalistMeteorTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Distance one takes 65 percent"), Inner->CurrentHP, 707.5f);
     TestEqual(TEXT("Distance two takes 40 percent"), Outer->CurrentHP, 820.f);
     TestTrue(TEXT("Round reset starts the spell sequence with frost"), Caster->ResetForRound() && Skill->GetForm() == EElementalForm::Frost);
+    }
     return true;
 }
 
@@ -272,6 +293,149 @@ bool FBlackfeatherArrowRainTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAmbushVanishTimingTest, "ProjectA.Unit.AmbushVanish.DepartureArrivalAndHit",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAmbushVanishTimingTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    for (bool bShadow : {false, true})
+    for (bool bStationary : {false, true})
+    {
+        FFixture F;
+        ABoardTile* Start = F.Board->GetTile(0, 0);
+        ABoardTile* TargetTile = F.Board->GetTile(bStationary ? 0 : 5, 1);
+        TargetTile->TeamType = EBoardTileTeam::Enemy;
+        ABattleUnitBase* Unit = F.Spawn(EBattleTeam::Player, Start, 60.f,
+            bShadow ? UAssassinShadowStrikeSkill::StaticClass() : URaiderAmbushSkill::StaticClass());
+        ABattleUnitBase* Target = F.Spawn(EBattleTeam::Enemy, TargetTile);
+        if (!Unit || !Target) return false;
+        auto* Skill = CastChecked<URaiderAmbushSkill>(Unit->GetEquippedSkills()[0]);
+        Skill->VanishSeconds = 0.25f; Skill->ArrivalAttackSeconds = 0.2f;
+        USoundWave* StartSound = NewObject<USoundWave>(F.World);
+        USoundWave* EndSound = NewObject<USoundWave>(F.World);
+        Skill->Presentation.MoveStart.Sound = StartSound; Skill->Presentation.MoveEnd.Sound = EndSound;
+        Skill->Presentation.MoveStart.Volume = Skill->Presentation.MoveEnd.Volume = 0.f;
+        int32 Starts = 0, Ends = 0;
+        Unit->SkillPresentation->OnCueRequested.AddLambda([&](const FSkillPresentationCue& Cue, const FVector&, bool)
+        { Starts += Cue.Sound == StartSound ? 1 : 0; Ends += Cue.Sound == EndSound ? 1 : 0; });
+        Unit->StartCombat(); Target->StartCombat(); Unit->CurrentTarget = Target;
+        Unit->OffHand->SetHiddenInGame(true);
+        Unit->GainMana(80.f);
+        if (!TestTrue(TEXT("Ambush begins"), Unit->TryCastSkill())) return false;
+        const int32 Id = Unit->ActiveActionId;
+        if (!TestTrue(TEXT("Departure commits"), Unit->CommitSkillEffect(Id))) return false;
+        TestEqual(TEXT("Only departure cue plays at disappearance"), Starts, 1);
+        TestEqual(TEXT("Arrival cue waits"), Ends, 0);
+        TestTrue(TEXT("Body, weapon and health bar disappear"), Unit->Body->bHiddenInGame && Unit->MainHand->bHiddenInGame && Unit->StatusWidget->bHiddenInGame);
+        TestTrue(TEXT("Cannot acquire the disappeared unit"), Unit->IsCombatStealthed() && !Target->IsEnemyAttackTarget(Unit));
+        TestFalse(TEXT("Early finish cannot skip disappearance"), Unit->FinishAction(Id));
+        Unit->Tick(0.1f);
+        TestTrue(TEXT("Original tile is retained until arrival"), Unit->CurrentTile == Start);
+        TestEqual(TEXT("No hidden-phase damage"), Target->CurrentHP, 1000.f);
+        Unit->Tick(0.16f);
+        TestEqual(TEXT("Departure plays once"), Starts, 1);
+        TestEqual(TEXT("Arrival plays after the gap, including stationary case"), Ends, 1);
+        TestFalse(TEXT("Body reappears"), Unit->Body->bHiddenInGame);
+        TestFalse(TEXT("Main weapon reappears"), Unit->MainHand->bHiddenInGame);
+        TestFalse(TEXT("Health bar restores hidden state"), Unit->StatusWidget->bHiddenInGame);
+        TestTrue(TEXT("An originally hidden part stays hidden"), Unit->OffHand->bHiddenInGame);
+        TestFalse(TEXT("Unit can be acquired after appearing"), Unit->IsCombatStealthed());
+        TestEqual(TEXT("Lands adjacent"), ABattleUnitBase::HexDistance(Unit->CurrentTile, Target->CurrentTile), 1);
+        TestEqual(TEXT("Stationary case stays in place"), Unit->CurrentTile == Start, bStationary);
+        TestEqual(TEXT("Stab still waits after appearing"), Target->CurrentHP, 1000.f);
+        TestFalse(TEXT("Arrival delay cannot be skipped"), Unit->FinishAction(Id));
+        Unit->Tick(0.19f); TestEqual(TEXT("No early stab after frame crossing"), Target->CurrentHP, 1000.f);
+        Unit->Tick(0.02f);
+        TestEqual(TEXT("Original AD ratio applies after arrival delay"), Target->CurrentHP, bShadow ? 910.f : 850.f);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAmbushVanishCleanupTest, "ProjectA.Unit.AmbushVanish.CleanupAndTargetLoss",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAmbushVanishCleanupTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    // 전투 종료, 사망, 대상 소멸 각각 숨김을 남기지 않는다.
+    for (int32 Scenario = 0; Scenario < 4; ++Scenario)
+    {
+        FFixture F;
+        ABattleUnitBase* Unit = F.Spawn(EBattleTeam::Player, F.Board->GetTile(0, 0), 60.f, URaiderAmbushSkill::StaticClass());
+        ABattleUnitBase* Target = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(5, 1));
+        if (!Unit || !Target) return false;
+        auto* Skill = CastChecked<URaiderAmbushSkill>(Unit->GetEquippedSkills()[0]); Skill->VanishSeconds = 0.25f;
+        Unit->StartCombat(); Target->StartCombat(); Unit->GainMana(80.f);
+        if (!Unit->TryCastSkill() || !Unit->CommitSkillEffect(Unit->ActiveActionId)) return false;
+        if (Scenario == 0) Unit->StopCombat();
+        else if (Scenario == 3)
+            for (ABoardTile* Tile : F.Board->GetNeighbors(Target->CurrentTile)) Tile->bBlocksMovement = true;
+        else
+        {
+            FUnitDamageRequest Kill; Kill.RawDamage = 10000.f; Kill.Type = EUnitDamageType::TrueDamage;
+            (Scenario == 1 ? Unit : Target)->ReceiveDamage(Kill);
+        }
+        Unit->Tick(0.3f);
+        TestFalse(TEXT("No permanent hidden body"), Unit->Body->bHiddenInGame);
+        TestFalse(TEXT("No permanent hidden weapon"), Unit->MainHand->bHiddenInGame);
+        TestFalse(TEXT("No stale targetability suppression"), Unit->IsCombatStealthed());
+        if (Scenario != 2) TestEqual(TEXT("Cancellation or blocked landing has no late damage"), Target->CurrentHP, 1000.f);
+    }
+    {
+        FFixture F;
+        ABoardTile* NearTile = F.Board->GetTile(0, 1); NearTile->TeamType = EBoardTileTeam::Enemy;
+        ABattleUnitBase* Unit = F.Spawn(EBattleTeam::Player, F.Board->GetTile(0, 0), 60.f, UAssassinShadowStrikeSkill::StaticClass());
+        ABattleUnitBase* Near = F.Spawn(EBattleTeam::Enemy, NearTile);
+        ABattleUnitBase* Far = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(5, 4));
+        if (!Unit || !Near || !Far) return false;
+        auto* Skill = CastChecked<URaiderAmbushSkill>(Unit->GetEquippedSkills()[0]); Skill->VanishSeconds = 0.25f;
+        for (ABattleUnitBase* U : {Unit, Near, Far}) U->StartCombat();
+        Unit->GainMana(80.f);
+        if (!Unit->TryCastSkill() || !Unit->CommitSkillEffect(Unit->ActiveActionId)) return false;
+        FUnitDamageRequest Kill; Kill.RawDamage = 10000.f; Kill.Type = EUnitDamageType::TrueDamage;
+        Far->ReceiveDamage(Kill); Unit->Tick(0.26f);
+        TestFalse(TEXT("Shadow dancer reappears after target loss"), Unit->Body->bHiddenInGame);
+        TestEqual(TEXT("Shadow dancer retargets a surviving enemy at arrival"), Near->CurrentHP, 910.f);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRaiderArrivalTimingTest, "ProjectA.Unit.RaiderAmbush.ArrivalHitTiming",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRaiderArrivalTimingTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    for (const bool bCancel : {false, true})
+    {
+        FFixture F;
+        ABattleUnitBase* Raider = F.Spawn(EBattleTeam::Player, F.Board->GetTile(0, 0), 60.f, URaiderAmbushSkill::StaticClass());
+        ABattleUnitBase* Target = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(5, 1));
+        if (!Raider || !Target) return false;
+        auto* Skill = Cast<URaiderAmbushSkill>(Raider->GetEquippedSkills()[0]);
+        if (!Skill) return false;
+        Skill->ArrivalAttackSeconds = 0.2f;
+        Raider->StartCombat(); Target->StartCombat(); Raider->CurrentTarget = Target; Raider->GainMana(80.f);
+        if (!TestTrue(TEXT("Delayed ambush starts"), Raider->TryCastSkill())) return false;
+        const int32 Id = Raider->ActiveActionId;
+        if (!TestTrue(TEXT("Delayed ambush arrives"), Raider->CommitSkillEffect(Id))) return false;
+        TestEqual(TEXT("Arrival happens before damage"), ABattleUnitBase::HexDistance(Raider->CurrentTile, Target->CurrentTile), 1);
+        TestEqual(TEXT("Damage waits for stabbing moment"), Target->CurrentHP, 1000.f);
+        TestFalse(TEXT("Early finish cannot skip arrival attack"), Raider->FinishAction(Id));
+        if (bCancel)
+        {
+            Raider->StopCombat(); Raider->Tick(0.3f);
+            TestEqual(TEXT("Cancelled ambush has no late hit"), Target->CurrentHP, 1000.f);
+        }
+        else
+        {
+            Raider->Tick(0.1f); TestEqual(TEXT("No early stab"), Target->CurrentHP, 1000.f);
+            Raider->Tick(0.11f); TestEqual(TEXT("Stab applies original 250 percent AD"), Target->CurrentHP, 850.f);
+            Skill->Execute(Target, Id);
+            TestEqual(TEXT("Duplicate parent call cannot repeat ambush"), Target->CurrentHP, 850.f);
+        }
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRaiderAmbushTest, "ProjectA.Unit.RaiderAmbush.CombatLanding",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRaiderAmbushTest::RunTest(const FString& Parameters)
@@ -289,6 +453,19 @@ bool FRaiderAmbushTest::RunTest(const FString& Parameters)
     Blocked->CurrentHP = 1.f;
     Chosen->CurrentHP = 350.f;
     Other->CurrentHP = 450.f;
+
+    // 실제 급습 경로에서 이동/제자리 모두 출발·도착 연출을 요청해야 한다.
+    UUnitSkillBase* Ambush = Raider->GetEquippedSkills()[0];
+    USoundWave* StartMarker = NewObject<USoundWave>(F.World);
+    USoundWave* EndMarker = NewObject<USoundWave>(F.World);
+    Ambush->Presentation.MoveStart.Sound = StartMarker;
+    Ambush->Presentation.MoveEnd.Sound = EndMarker;
+    Ambush->Presentation.MoveStart.Volume = Ambush->Presentation.MoveEnd.Volume = 0.f;
+    TArray<FVector> MovementCues;
+    Raider->SkillPresentation->OnCueRequested.AddLambda([&](const FSkillPresentationCue& Cue, const FVector& Position, bool)
+    {
+        if (Cue.Sound == StartMarker || Cue.Sound == EndMarker) MovementCues.Add(Position);
+    });
 
     const auto SetBlocked = [&F](ABattleUnitBase* Target, bool bBlock)
     {
@@ -310,6 +487,7 @@ bool FRaiderAmbushTest::RunTest(const FString& Parameters)
     const int32 CastId = Raider->ActiveActionId;
     TestTrue(TEXT("Ambush commits"), Raider->CommitSkillEffect(CastId));
     TestFalse(TEXT("Duplicate commit rejected"), Raider->CommitSkillEffect(CastId));
+    TestEqual(TEXT("Moving ambush requests departure and arrival once"), MovementCues.Num(), 2);
     Raider->FinishAction(CastId);
 
     ABoardTile* Landed = Raider->CurrentTile;
@@ -331,6 +509,12 @@ bool FRaiderAmbushTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Adjacent ambush commits"), Raider->CommitSkillEffect(Raider->ActiveActionId));
     TestTrue(TEXT("Adjacent ambush does not relocate"), Raider->CurrentTile == Landed);
     TestEqual(TEXT("Second ambush deals the same damage"), Chosen->CurrentHP, 50.f);
+    TestEqual(TEXT("Stationary ambush also requests departure and arrival"), MovementCues.Num(), 4);
+    if (MovementCues.Num() == 4)
+    {
+        TestTrue(TEXT("Stationary departure is at the caster"), MovementCues[2].Equals(Raider->GetActorLocation(), 0.1f));
+        TestTrue(TEXT("Stationary arrival is at the same position"), MovementCues[3].Equals(Raider->GetActorLocation(), 0.1f));
+    }
     Raider->StopCombat();
     TestTrue(TEXT("Normal round reset restores original preparation tile"),
         Raider->ResetForRound() && Raider->CurrentTile == Start && Start->OccupiedUnit == Raider);

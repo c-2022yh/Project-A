@@ -5,6 +5,10 @@
 #include "ShopManager.h"
 #include "ShopMatchProgress.h"
 #include "../BattleUnitBase.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/SceneComponent.h"
+#include "MainMapShopPlacement.h"
+#include "TimerManager.h"
 
 namespace
 {
@@ -95,7 +99,11 @@ bool AShopTransactionManager::ApplyMerges(TArray<FRosterUnitChange>& Changes,
             {
                 if (ABattleUnitBase* MaterialActor = IUnitPlacement::Execute_GetBattleUnit(Roster->Placement.GetObject(), Id);
                     IsValid(MaterialActor))
+                {
                     Presentation.MaterialLocations.Add(MaterialActor->GetActorLocation());
+                    if (MaterialActor->MergeMaterialVisualClass && MaterialActor->Body->GetSkeletalMeshAsset())
+                        Presentation.MaterialVisuals.Add(AMergeMaterialVisual::Capture(*MaterialActor));
+                }
             }
             TArray<FName> Equipped;
             if (!Roster->GetUnitEquipment(Id, Equipped)) return false;
@@ -130,7 +138,38 @@ void AShopTransactionManager::FlushMergePresentations()
     {
         ABattleUnitBase* Unit = Presentation.ResultUnit.Get();
         if (IsValid(Unit) && Unit->IsAlive() && Unit->StarLevel == 2)
-            Unit->ReceiveMerged(Presentation.MaterialLocations, Presentation.UnspawnedMaterialCount);
+        {
+            // 성공한 합성에만 게임 상태가 없는 외형 연출을 생성한다.
+            for (FMergeMaterialVisualSnapshot Snapshot : Presentation.MaterialVisuals)
+            {
+                if (!Snapshot.VisualClass || !Snapshot.BodyMesh.Get()) continue;
+                Snapshot.DeathDelaySeconds = Presentation.IntroSeconds;
+                Snapshot.ResultUnit = Unit;
+                FActorSpawnParameters Params;
+                Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+                Params.ObjectFlags |= RF_Transient;
+                if (AMergeMaterialVisual* Visual = GetWorld()->SpawnActor<AMergeMaterialVisual>(Snapshot.VisualClass, Snapshot.WorldTransform, Params))
+                    Visual->InitializeVisual(Snapshot);
+            }
+            // 등장 모션 중에도 구매/합성은 확정된 상태다. 완성 연출의 시작만 지연한다.
+            const int32 Round = GetMatchState().Round;
+            auto NotifyMerged = [this, WeakUnit = Presentation.ResultUnit, Locations = Presentation.MaterialLocations,
+                MissingCount = Presentation.UnspawnedMaterialCount, Round]()
+            {
+                ABattleUnitBase* Result = WeakUnit.Get();
+                const FShopMatchState Match = GetMatchState();
+                if (IsValid(Result) && Result->IsAlive() && !Result->bInCombat && Result->StarLevel == 2
+                    && Match.Round == Round && Match.CanManageBoard())
+                    Result->ReceiveMerged(Locations, MissingCount);
+            };
+            if (Presentation.IntroSeconds > 0.f)
+            {
+                FTimerHandle Handle;
+                GetWorld()->GetTimerManager().SetTimer(Handle,
+                    FTimerDelegate::CreateWeakLambda(this, MoveTemp(NotifyMerged)), Presentation.IntroSeconds, false);
+            }
+            else NotifyMerged();
+        }
     }
 }
 
@@ -343,10 +382,42 @@ ETransactionResult AShopTransactionManager::AddUnit(const FShopOffer& Offer, int
 {
     TArray<FRosterUnitChange> Changes;
     TArray<ARosterManager::FMerge> Merges;
-    const auto Plan = Roster->PlanAdmission(Offer, Stars, Roster->GetBench()->FindFreeSlot(),
+    const FUnitPosition FreeSlot = Roster->GetBench()->FindFreeSlot();
+    const auto Plan = Roster->PlanAdmission(Offer, Stars, FreeSlot,
         Match.Phase == EShopPhase::Preparation, Changes, Merges);
     if (Plan != ETransactionResult::Success) return Plan;
-    return ApplyMerges(Changes, Merges, Match) ? ETransactionResult::Success : ETransactionResult::ChangeRejected;
+
+    FMergeMaterialVisualSnapshot IncomingVisual;
+    bool bShowIncoming = false;
+    FVector IncomingLocation = FVector::ZeroVector;
+    if (!Merges.IsEmpty() && FreeSlot.Location == EUnitLocation::Bench)
+    {
+        UMainMapShopPlacement* Placement = Cast<UMainMapShopPlacement>(Roster->Placement.GetObject());
+        ABattleUnitBase* Kept = IUnitPlacement::Execute_GetBattleUnit(Roster->Placement.GetObject(), Merges[0].Kept);
+        FTransform BenchTransform;
+        if (IsValid(Placement) && IsValid(Kept) && Kept->MergeMaterialVisualClass
+            && Kept->Body->GetSkeletalMeshAsset() && Placement->GetFreeBenchVisualTransform(FreeSlot, BenchTransform))
+        {
+            // 같은 종류의 1성 외형을 구매 전의 빈 칸에 표시한다. 실제 기물은 생성하지 않는다.
+            IncomingVisual = AMergeMaterialVisual::Capture(*Kept);
+            const FTransform VisualOffset = IncomingVisual.WorldTransform.GetRelativeTransform(Kept->GetActorTransform());
+            IncomingVisual.WorldTransform = VisualOffset * BenchTransform;
+            IncomingVisual.bPlaySpawnAnimation = true;
+            IncomingLocation = BenchTransform.GetLocation();
+            bShowIncoming = true;
+        }
+    }
+    if (!ApplyMerges(Changes, Merges, Match)) return ETransactionResult::ChangeRejected;
+    if (bShowIncoming)
+    {
+        // AddUnit의 즉시 합성은 1건이다. 확정된 통지에 연출 데이터만 추가한다.
+        FMergePresentation& Presentation = PendingMergePresentations.Last();
+        Presentation.IntroSeconds = AMergeMaterialVisual::GetSpawnSeconds(IncomingVisual);
+        Presentation.MaterialLocations.Add(IncomingLocation);
+        Presentation.MaterialVisuals.Add(MoveTemp(IncomingVisual));
+        Presentation.UnspawnedMaterialCount = 0;
+    }
+    return ETransactionResult::Success;
 }
 
 ETransactionResult AShopTransactionManager::RequestEquip(FGuid UnitId, FName ItemId)

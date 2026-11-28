@@ -211,13 +211,13 @@ bool FHeroGrowthCompositionTest::RunTest(const FString& Parameters)
     using namespace HeroGrowthTests;
     {
         FFixture F; F.Enemy->CurrentHP = 50.f; F.Hero->CurrentHP = 100.f;
+        F.Hero->CurrentTarget = F.Enemy;
         F.Hero->GainMana(50.f); TestTrue(TEXT("Hero active starts with passive equipped"), F.Hero->TryCastSkill());
         const int32 CastId = F.Hero->ActiveActionId;
-        F.Hero->CommitSkillEffect(CastId); F.Hero->FinishAction(CastId);
-        F.Hero->CurrentTarget = F.Enemy; TestTrue(TEXT("Basic starts"), F.Hero->TryBasicAttack());
-        TestTrue(TEXT("Empowered killing hit"), F.Hero->CommitAttackHit(F.Hero->ActiveActionId));
+        TestTrue(TEXT("Direct skill killing hit"), F.Hero->CommitSkillEffect(CastId)); F.Hero->FinishAction(CastId);
+        TestTrue(TEXT("Direct skill kills without a basic attack"), F.Enemy->bIsDead);
         TestEqual(TEXT("Active lifesteal preserved"), F.Hero->CurrentHP, 110.f);
-        TestEqual(TEXT("Passive credited same active-enhanced attack exactly once"), FFixture::Growth(F.Hero)->TotalParticipations, 1);
+        TestEqual(TEXT("Passive credits direct skill kill exactly once"), FFixture::Growth(F.Hero)->TotalParticipations, 1);
     }
     {
         FFixture F; FUnitDefinition Row = FFixture::Data(true); Row.SkillClasses = {UHeroGrowthPassiveSkill::StaticClass()};

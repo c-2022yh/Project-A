@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "../Skills/UnitSkill.h"
+#include "../Skills/BishopVictoryBlessingSkill.h"
 #include "../BattleUnitBase.h"
 #include "../BoardTile.h"
 #include "Engine/World.h"
@@ -186,6 +187,211 @@ bool FUnitSkillProjectileLifetimeTest::RunTest(const FString& Parameters)
     A->ReceiveDamage(Lethal); TestTrue(TEXT("Caster died"), A->bIsDead);
     A->Tick(0.6f);
     TestEqual(TEXT("Launched skill survives caster death with original damage"), B->CurrentHP, 900.f);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUnitSkillSeparatedTimingTest, "ProjectA.Unit.Skills.SeparatedCastTiming",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FUnitSkillSeparatedTimingTest::RunTest(const FString& Parameters)
+{
+    using namespace UnitSkillTests;
+    for (const bool bNotify : {false, true})
+    {
+        FFixture F; FUnitDefinition Data = FFixture::Data();
+        Data.SkillClasses = {UKnightShieldSkill::StaticClass()};
+        ABattleUnitBase* Unit = F.Spawn(TEXT("Caster"), Data, EBattleTeam::Player, 0);
+        if (!TestNotNull(TEXT("Timing caster"), Unit)) return false;
+        UUnitActiveSkill* Skill = Cast<UUnitActiveSkill>(Unit->GetEquippedSkills()[0]);
+        if (!TestNotNull(TEXT("Active timing settings"), Skill)) return false;
+        Skill->bUseSeparateCastTiming = true;
+        Skill->WindupSeconds = 0.3f; Skill->RecoverySeconds = 0.2f;
+        Skill->Settings.bUseAnimNotify = bNotify;
+        Unit->StartCombat(); Unit->GainMana(1000.f);
+        TestTrue(TEXT("Cast starts"), Unit->TryCastSkill());
+        const int32 Id = Unit->ActiveActionId;
+        TestFalse(TEXT("Early finish cannot skip windup"), Unit->FinishAction(Id));
+        Unit->Tick(0.1f);
+        TestEqual(TEXT("No effect during initial windup"), Unit->CurrentShield, 0.f);
+        if (!bNotify) TestFalse(TEXT("Stale notify cannot shorten timer windup"), Unit->CommitSkillEffect(Id));
+        if (bNotify)
+        {
+            TestTrue(TEXT("Notify determines actual release"), Unit->CommitSkillEffect(Id));
+            TestFalse(TEXT("Duplicate release is rejected"), Unit->CommitSkillEffect(Id));
+            Unit->Tick(0.19f);
+        }
+        else
+        {
+            Unit->Tick(0.21f);
+            TestFalse(TEXT("Timer release cannot apply twice"), Unit->CommitSkillEffect(Id));
+            Unit->Tick(0.18f);
+        }
+        TestEqual(TEXT("Effect applied once"), Unit->CurrentShield, 30.f);
+        TestTrue(TEXT("Recovery still blocks actions"), Unit->ActionState == EUnitActionState::Casting);
+        TestFalse(TEXT("Early finish cannot skip recovery"), Unit->FinishAction(Id));
+        Unit->Tick(0.02f);
+        TestTrue(TEXT("Recovery ends without timeout grace"), Unit->ActionState == EUnitActionState::Idle);
+        TestFalse(TEXT("Old action cannot finish a new cast"), Unit->FinishAction(Id));
+
+        // 큰 프레임의 초과 시간을 선딜과 후딜에 함께 반영한다.
+        Skill->Settings.bUseAnimNotify = false;
+        Unit->GainMana(1000.f); Unit->TryCastSkill(); Unit->Tick(0.6f);
+        TestTrue(TEXT("Large delta completes windup and recovery"), Unit->ActionState == EUnitActionState::Idle);
+
+        // Notify 누락은 피해 없이 종료하며, 취소는 후딜 대기를 건너뛰고 정리한다.
+        Unit->StopCombat();
+        if (!TestTrue(TEXT("Reset before missing-notify cast"), Unit->ResetForRound())) return false;
+        Unit->StartCombat();
+        Skill->Settings.bUseAnimNotify = true;
+        Unit->GainMana(1000.f); Unit->TryCastSkill(); Unit->Tick(0.7f);
+        TestTrue(TEXT("Missing notify times out"), Unit->ActionState == EUnitActionState::Idle);
+        TestTrue(TEXT("Missing notify does not add shield"), Unit->Shields.IsEmpty());
+        Skill->Settings.bUseAnimNotify = false;
+        Unit->GainMana(1000.f); Unit->TryCastSkill(); Unit->Tick(0.31f);
+        Unit->StopCombat();
+        TestTrue(TEXT("StopCombat cancels recovery immediately"), Unit->ActionState == EUnitActionState::Idle);
+
+        // 기존 BP는 새 설정을 켜기 전까지 CastSeconds와 기존 종료 유예를 유지한다.
+        Skill->bUseSeparateCastTiming = false; Skill->Settings.CastSeconds = 0.6f;
+        if (!TestTrue(TEXT("Reset before legacy cast"), Unit->ResetForRound())) return false;
+        Unit->StartCombat(); Unit->GainMana(1000.f); Unit->TryCastSkill();
+        Unit->Tick(0.31f);
+        TestTrue(TEXT("Legacy cast still waits for CastSeconds"), Unit->Shields.IsEmpty());
+        Unit->Tick(0.3f);
+        TestTrue(TEXT("Legacy effect releases at original time"), Unit->CurrentShield > 0.f);
+        TestTrue(TEXT("Legacy timeout grace remains"), Unit->ActionState == EUnitActionState::Casting);
+        Unit->Tick(0.15f);
+        TestTrue(TEXT("Legacy cast finishes"), Unit->ActionState == EUnitActionState::Idle);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUnitSkillThreeStageTimingTest, "ProjectA.Unit.Skills.ThreeStageCastTiming",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FUnitSkillThreeStageTimingTest::RunTest(const FString& Parameters)
+{
+    using namespace UnitSkillTests;
+    for (const bool bNotify : {false, true})
+    {
+        FFixture F; FUnitDefinition Data = FFixture::Data();
+        Data.SkillClasses = {UKnightShieldSkill::StaticClass()};
+        ABattleUnitBase* Unit = F.Spawn(TEXT("Caster"), Data, EBattleTeam::Player, 0);
+        if (!TestNotNull(TEXT("Three-stage caster"), Unit)) return false;
+        UUnitActiveSkill* Skill = Cast<UUnitActiveSkill>(Unit->GetEquippedSkills()[0]);
+        if (!TestNotNull(TEXT("Active skill"), Skill)) return false;
+        Skill->bUseSeparateCastTiming = Skill->bUseSeparateCastMontages = true;
+        Skill->WindupSeconds = 0.1f; Skill->CastingSeconds = 0.4f; Skill->RecoverySeconds = 0.2f;
+        Skill->Settings.bUseAnimNotify = bNotify;
+        Unit->StartCombat(); Unit->GainMana(1000.f);
+        if (!TestTrue(TEXT("Three-stage cast starts"), Unit->TryCastSkill())) return false;
+        const int32 Id = Unit->ActiveActionId;
+        Unit->Tick(0.09f);
+        TestFalse(TEXT("Cannot release during initial delay"), Unit->CommitSkillEffect(Id));
+        TestFalse(TEXT("Cannot finish during initial delay"), Unit->FinishAction(Id));
+        Unit->Tick(0.12f);
+        TestEqual(TEXT("No effect while charging"), Unit->CurrentShield, 0.f);
+        TestFalse(TEXT("Charging notify cannot release early"), Unit->CommitSkillEffect(Id));
+        Unit->Tick(0.3f);
+        if (bNotify)
+        {
+            TestEqual(TEXT("Release phase waits for impact notify"), Unit->CurrentShield, 0.f);
+            TestTrue(TEXT("Release phase accepts impact notify"), Unit->CommitSkillEffect(Id));
+        }
+        TestEqual(TEXT("Effect fires once after delay plus casting time"), Unit->CurrentShield, 30.f);
+        TestFalse(TEXT("Duplicate release is rejected"), Unit->CommitSkillEffect(Id));
+        TestFalse(TEXT("Release cannot skip recovery"), Unit->FinishAction(Id));
+        Unit->Tick(0.18f);
+        TestTrue(TEXT("Recovery keeps cast action"), Unit->ActionState == EUnitActionState::Casting);
+        Unit->Tick(0.03f);
+        TestTrue(TEXT("Three stages complete"), Unit->ActionState == EUnitActionState::Idle);
+
+        Skill->Settings.bUseAnimNotify = false;
+        Unit->GainMana(1000.f); Unit->TryCastSkill(); Unit->Tick(0.21f);
+        Unit->StopCombat(); Unit->Tick(1.f);
+        TestTrue(TEXT("Cancelled charging does not release later"), Unit->Shields.IsEmpty());
+        TestTrue(TEXT("Cancelled charging returns idle"), Unit->ActionState == EUnitActionState::Idle);
+
+        if (!TestTrue(TEXT("Reset three-stage caster"), Unit->ResetForRound())) return false;
+        Skill->WindupSeconds = Skill->CastingSeconds = 0.f;
+        Skill->RecoverySeconds = 0.1f;
+        Unit->StartCombat(); Unit->GainMana(1000.f); Unit->TryCastSkill(); Unit->Tick(0.01f);
+        TestEqual(TEXT("Zero delay and charge still release once"), Unit->CurrentShield, 30.f);
+        Unit->Tick(0.1f);
+        TestTrue(TEXT("Zero delay and charge finish"), Unit->ActionState == EUnitActionState::Idle);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBishopVictoryBlessingTest, "ProjectA.Unit.Bishop.VictoryBlessing",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FBishopVictoryBlessingTest::RunTest(const FString& Parameters)
+{
+    using namespace UnitSkillTests;
+    const FName BlessingId(TEXT("BishopVictoryBlessing"));
+    FFixture F; FUnitDefinition Data = FFixture::Data();
+    Data.BaseStats.AttackDamage = 100.f; Data.BaseStats.AbilityPower = 100.f;
+    Data.BaseStats.AttackSpeed = 0.75f; Data.BaseStats.StartMana = 60.f; Data.BaseStats.MaxMana = 120.f;
+    Data.SkillClasses = {UBishopVictoryBlessingSkill::StaticClass()};
+    ABattleUnitBase* First = F.Spawn(TEXT("Bishop1"), Data, EBattleTeam::Player, 0);
+    ABattleUnitBase* Second = F.Spawn(TEXT("Bishop2"), Data, EBattleTeam::Player, 1);
+    Data.SkillClasses = {UKnightShieldSkill::StaticClass()};
+    ABattleUnitBase* Ally = F.Spawn(TEXT("Ally"), Data, EBattleTeam::Player, 2);
+    ABattleUnitBase* Dead = F.Spawn(TEXT("Dead"), Data, EBattleTeam::Player, 3);
+    ABattleUnitBase* Bench = F.Spawn(TEXT("Bench"), Data, EBattleTeam::Player, 4);
+    ABattleUnitBase* Enemy = F.Spawn(TEXT("Enemy"), Data, EBattleTeam::Enemy, 5);
+    if (!First || !Second || !Ally || !Dead || !Bench || !Enemy) { AddError(TEXT("Could not create Bishop fixture")); return false; }
+    TestTrue(TEXT("Waiting ally is placed on bench"), Bench->SetWaitingPlacement(FVector(0, -1000, 0)));
+    TArray<ABattleUnitBase*> Roster = {First, Second, Ally, Dead, Bench, Enemy};
+    for (ABattleUnitBase* Unit : Roster) Unit->SetCombatRoster(Roster);
+    Second->SetStarLevel(2);
+    for (ABattleUnitBase* Unit : {First, Second, Ally, Dead, Enemy}) Unit->StartCombat();
+    FUnitDamageRequest Fatal; Fatal.RawDamage = 10000.f; Fatal.Type = EUnitDamageType::TrueDamage;
+    TestTrue(TEXT("Dead ally dies before blessing"), Dead->ReceiveDamage(Fatal).bKilled);
+    FUnitStatModifier Other; Other.AttackSpeedBonus = 0.2f;
+    Ally->AddModifier(TEXT("OtherSkill"), Other, 20.f);
+
+    TestEqual(TEXT("Bishop begins at 60 mana"), First->CurrentMana, 60.f);
+    First->GainMana(60.f);
+    TestTrue(TEXT("Bishop casts at 120 mana"), First->TryCastSkill());
+    First->Tick(0.34f);
+    TestEqual(TEXT("No early blessing"), Ally->FinalStats.AttackDamage, 100.f);
+    First->Tick(0.02f);
+    TestTrue(TEXT("Self receives AD buff"), FMath::IsNearlyEqual(First->FinalStats.AttackDamage, 130.f));
+    TestTrue(TEXT("Ally receives AD buff"), FMath::IsNearlyEqual(Ally->FinalStats.AttackDamage, 130.f));
+    TestTrue(TEXT("Ally receives AP buff"), FMath::IsNearlyEqual(Ally->FinalStats.AbilityPower, 130.f));
+    TestTrue(TEXT("Attack speed bonuses add across skills"), FMath::IsNearlyEqual(Ally->FinalStats.AttackSpeed, 1.2f));
+    TestTrue(TEXT("Enemy excluded"), !Enemy->ActiveModifiers.ContainsByPredicate([&](const FUnitTimedModifier& E) { return E.EffectId == BlessingId; }));
+    TestTrue(TEXT("Dead ally excluded"), Dead->ActiveModifiers.IsEmpty());
+    TestTrue(TEXT("Bench ally excluded"), Bench->ActiveModifiers.IsEmpty());
+    TestEqual(TEXT("Buff does not block basic-hit mana"), Ally->GainMana(10.f), 10.f);
+
+    Ally->Tick(2.f);
+    Second->GainMana(60.f);
+    TestTrue(TEXT("Second Bishop casts"), Second->TryCastSkill());
+    Second->Tick(0.36f);
+    int32 Count = 0;
+    for (const FUnitTimedModifier& E : Ally->ActiveModifiers)
+        if (E.EffectId == BlessingId) { ++Count; TestEqual(TEXT("Reapplication refreshes five seconds"), E.RemainingSeconds, 5.f); }
+    TestEqual(TEXT("Multiple Bishops share one buff"), Count, 1);
+    TestTrue(TEXT("Second Bishop does not stack the buff"), FMath::IsNearlyEqual(Ally->FinalStats.AttackDamage, 130.f));
+    // 180 * 1.3 등의 float 곱셈 오차를 허용하되 실제 중첩 차이는 구분한다.
+    TestTrue(TEXT("Star level does not multiply buff percentage"), FMath::IsNearlyEqual(Second->FinalStats.AttackDamage, 234.f, 0.001f));
+    First->ReceiveDamage(Fatal); Second->ReceiveDamage(Fatal);
+    TestTrue(TEXT("Buff survives both casters dying"), FMath::IsNearlyEqual(Ally->FinalStats.AttackDamage, 130.f));
+    Ally->Tick(4.9f);
+    TestTrue(TEXT("Buff remains before expiry"), FMath::IsNearlyEqual(Ally->FinalStats.AbilityPower, 130.f));
+    Ally->Tick(0.2f);
+    TestEqual(TEXT("AD restored after expiry"), Ally->FinalStats.AttackDamage, 100.f);
+    TestEqual(TEXT("AP restored after expiry"), Ally->FinalStats.AbilityPower, 100.f);
+    TestTrue(TEXT("Other skill remains after expiry"), FMath::IsNearlyEqual(Ally->FinalStats.AttackSpeed, 0.9f, 0.0001f));
+
+    // 사망한 대상의 축복은 즉시 제거하고 다른 효과는 기존 수명 정책을 유지한다.
+    FUnitStatModifier OnDeath; OnDeath.AttackDamagePercent = 0.3f; OnDeath.bRemoveOnDeath = true;
+    Ally->AddModifier(BlessingId, OnDeath, 5.f);
+    Ally->ReceiveDamage(Fatal);
+    TestTrue(TEXT("Recipient death removes blessing immediately"), !Ally->ActiveModifiers.ContainsByPredicate([&](const FUnitTimedModifier& E) { return E.EffectId == BlessingId; }));
+    TestTrue(TEXT("Temporary effect applied before combat cleanup"), Enemy->AddModifier(BlessingId, OnDeath, 5.f));
+    Enemy->StopCombat();
+    TestTrue(TEXT("StopCombat clears temporary buffs"), Enemy->ActiveModifiers.IsEmpty());
     return true;
 }
 

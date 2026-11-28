@@ -54,6 +54,11 @@ void UDirectionalMeleeSkill::ApplyImpact_Implementation(const FUnitSkillDefiniti
     ABattleUnitBase* Caster = OwnerUnit;
     StrikeActionId = 0;
     const auto Tiles = MoveTemp(StrikeTiles);
+    if (!Tiles.IsEmpty() && Tiles[0].IsValid())
+    {
+        const FVector Position = Tiles[0]->GetSurfaceLocation();
+        PresentAreaImpact(Position, Context.ActionId, (Position - Caster->GetActorLocation()).Rotation());
+    }
     TArray<TPair<TWeakObjectPtr<ABattleUnitBase>, float>> Hits;
     for (int32 Index = 0; Index < Tiles.Num(); ++Index)
     {
@@ -79,7 +84,7 @@ void UDirectionalMeleeSkill::ApplyImpact_Implementation(const FUnitSkillDefiniti
 
 void UDirectionalMeleeSkill::ApplyStrikeHit(ABattleUnitBase* Target, const FUnitDamageRequest& Damage)
 {
-    Target->ReceiveDamage(Damage);
+    if (Target->ReceiveDamage(Damage).bApplied) PresentImpact(Target, Damage.ActionId);
 }
 
 UBarbarianGroundSlamSkill::UBarbarianGroundSlamSkill()

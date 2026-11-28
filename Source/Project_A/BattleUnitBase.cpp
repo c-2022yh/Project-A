@@ -16,6 +16,10 @@
 #include "Sound/SoundBase.h"
 #include "Components/WidgetComponent.h"
 #include "UI/UnitStatusWidget.h"
+#include "Presentation/MergeMaterialVisual.h"
+#include "NiagaraComponent.h"
+#include "Presentation/SkillPresentationComponent.h"
+#include "Misc/ScopeExit.h"
 
 namespace
 {
@@ -44,11 +48,18 @@ namespace
 
 ABattleUnitBase::ABattleUnitBase()
 {
+    MergeMaterialVisualClass = AMergeMaterialVisual::StaticClass();
     PrimaryActorTick.bCanEverTick = true;
     SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
     SetRootComponent(SceneRoot);
+    SkillPresentation = CreateDefaultSubobject<USkillPresentationComponent>(TEXT("SkillPresentation"));
     VisualRoot = CreateDefaultSubobject<USceneComponent>(TEXT("VisualRoot"));
     VisualRoot->SetupAttachment(SceneRoot);
+    SkillCastEffect = CreateDefaultSubobject<UNiagaraComponent>(TEXT("SkillCastEffect"));
+    SkillCastEffect->SetupAttachment(VisualRoot);
+    SkillCastEffect->SetAutoActivate(false);
+    // 본체 중심 부근의 시작값. 모델별 위치/범위는 공통 BP에서 조절한다.
+    SkillCastEffect->SetRelativeLocation(FVector(0.f, 0.f, 70.f));
     Body = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Body"));
     Body->SetupAttachment(VisualRoot);
     Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -243,6 +254,7 @@ void ABattleUnitBase::RecalculateStats()
     if (!bInCombat && !bCombatStartedForRound)
         CurrentMana = UsesMana() ? FinalStats.StartMana : 0.f;
     OnStatsChanged.Broadcast(this); OnHealthChanged.Broadcast(this); OnManaChanged.Broadcast(this);
+    if (SkillPresentation) SkillPresentation->RefreshStates();
 }
 
 bool ABattleUnitBase::RefreshAttackSpeed()
@@ -382,6 +394,7 @@ void ABattleUnitBase::ApplyVisuals()
     // 에디터 미리보기에는 동적 머티리얼을 남기지 않는다.
     if (GetWorld() && GetWorld()->IsGameWorld()) CreateDeathFadeMaterials();
     OnVisualsApplied.Broadcast(this);
+    if (SkillPresentation) SkillPresentation->RefreshForVisualChange();
     RefreshStatusWidget();
 }
 
@@ -575,6 +588,7 @@ void ABattleUnitBase::StopCombat()
 {
     const bool bWasInCombat = bInCombat;
     bInCombat = false; bCombatStartPending = false; ++CombatGeneration;
+    if (SkillPresentation) SkillPresentation->Clear();
     DamageContributors.Empty();
     CancelAction(); CurrentTarget = nullptr;
     // 전원 정지 후 준비 위치를 복구할 수 있게 전투 타일 점유를 먼저 반환한다.
@@ -583,6 +597,8 @@ void ABattleUnitBase::StopCombat()
         if (IsValid(BoardManager)) BoardManager->ReleaseUnitTiles(this);
         else if (IsValid(CurrentTile) && CurrentTile->OccupiedUnit == this) CurrentTile->ClearTile();
     }
+    for (const FPendingTileImpact& Impact : PendingTileImpacts)
+        for (const auto& Preview : Impact.PreviewSystems) if (UNiagaraComponent* Effect = Preview.Get()) Effect->DestroyComponent();
     PendingTileImpacts.Reset();
     TArray<FPendingProjectile> Removed = MoveTemp(Projectiles);
     for (const FPendingProjectile& Shot : Removed) ProjectileRemoved(Shot.Id, false);
@@ -649,6 +665,12 @@ void ABattleUnitBase::ReleaseMove(bool bCompleted)
 }
 void ABattleUnitBase::CancelAction(bool bRefundMana)
 {
+    EndSkillVanish();
+    // 사망/전투 종료/라운드 초기화와 시전 취소 시 남은 반짝임도 즉시 정리한다.
+    if (IsValid(SkillCastEffect)) SkillCastEffect->DeactivateImmediate();
+    bSeparateSkillMontages = bSkillCastingStarted = bSkillReleaseStarted = false;
+    ActiveSkillCastingMontage = nullptr;
+    ActiveSkillReleaseMontage = nullptr;
     if (ActionState == EUnitActionState::Moving) ReleaseMove(false);
     const bool bCasting = ActionState == EUnitActionState::Casting;
     UUnitSkillBase* CancelledSkill = bCasting && SkillInstances.IsValidIndex(ActiveSkillIndex) ? SkillInstances[ActiveSkillIndex].Get() : nullptr;
@@ -666,14 +688,20 @@ void ABattleUnitBase::CancelAction(bool bRefundMana)
     ChangeAction(bIsDead ? EUnitActionState::Dead : EUnitActionState::Idle);
     if (bRefund) { CurrentMana = FMath::Min(PreCastMana, FinalStats.MaxMana); OnManaChanged.Broadcast(this); }
     if (CancelledSkill) { CancelledSkill->ClearExecution(); CancelledSkill->OnCastCancelled(CancelledId); }
+    if (SkillPresentation) SkillPresentation->RefreshStates();
 }
 void ABattleUnitBase::Die()
 {
     if (bIsDead) return;
     bIsDead = true; CurrentHP = 0.f;
+    if (SkillPresentation) SkillPresentation->Clear();
     // 외부 사망 콜백이 라운드를 종료하기 전에 관여 기록을 한 번 확정한다.
     NotifyKillParticipants();
-    if (!PeriodicEffects.IsEmpty())
+    const bool bRemovedDeathModifiers = ActiveModifiers.RemoveAll([](const FUnitTimedModifier& Effect)
+    {
+        return Effect.Modifier.bRemoveOnDeath;
+    }) > 0;
+    if (!PeriodicEffects.IsEmpty() || bRemovedDeathModifiers)
     {
         PeriodicEffects.Reset();
         RecalculateStats();
@@ -736,6 +764,7 @@ void ABattleUnitBase::RefreshShieldTotal()
     CurrentShield = 0.f;
     for (const FUnitShield& Shield : Shields) CurrentShield += Shield.Amount;
     OnShieldChanged.Broadcast(this);
+    if (SkillPresentation) SkillPresentation->RefreshStates();
 }
 bool ABattleUnitBase::AddShield(FName EffectId, float Amount, float Duration)
 {
@@ -807,7 +836,7 @@ float ABattleUnitBase::GetPeriodicDamageRemaining(FName EffectId) const
 }
 
 bool ABattleUnitBase::ApplyPeriodicMagicDamage(FName EffectId, ABattleUnitBase* Source, int32 ActionId,
-    float DamagePerTick, float SecondsPerTick, int32 TickCount, float MagicResistanceReduction)
+    float DamagePerTick, float SecondsPerTick, int32 TickCount, float MagicResistanceReduction, UUnitSkillBase* PresentationSkill)
 {
     if (!IsValid(Source) || !Source->bInCombat || !Source->IsAlive() || Source->GetWorld() != GetWorld()
         || !Source->IsEnemyTarget(this) || EffectId.IsNone()
@@ -822,6 +851,7 @@ bool ABattleUnitBase::ApplyPeriodicMagicDamage(FName EffectId, ABattleUnitBase* 
     Effect.TimeUntilTick = bRefresh ? FMath::Max(0.0, Effect.TimeUntilTick) : SecondsPerTick;
     Effect.Revision = ++PeriodicEffectRevision;
     Effect.Source = Source;
+    Effect.PresentationSkill = PresentationSkill;
     Effect.SourceGeneration = Source->CombatGeneration;
     Effect.ActionId = ActionId;
     Effect.AmountPerTick = Positive(DamagePerTick);
@@ -835,7 +865,7 @@ bool ABattleUnitBase::ApplyPeriodicMagicDamage(FName EffectId, ABattleUnitBase* 
 }
 
 bool ABattleUnitBase::ApplyPeriodicHealing(FName EffectId, ABattleUnitBase* Source, float HealingPerTick,
-    int32 TickCount, float AttackDamageBonus, float AbilityPowerBonus)
+    int32 TickCount, float AttackDamageBonus, float AbilityPowerBonus, UUnitSkillBase* PresentationSkill)
 {
     if (!bInCombat || !IsAlive() || !IsValid(Source) || !Source->bInCombat || !Source->IsAlive()
         || Source->TeamType != TeamType || Source->GetWorld() != GetWorld() || EffectId.IsNone() || TickCount <= 0) return false;
@@ -848,6 +878,7 @@ bool ABattleUnitBase::ApplyPeriodicHealing(FName EffectId, ABattleUnitBase* Sour
     if (!bRefresh || Healing >= Effect.AmountPerTick)
     {
         Effect.Source = Source;
+        Effect.PresentationSkill = PresentationSkill;
         Effect.SourceGeneration = Source->CombatGeneration;
         Effect.AmountPerTick = Healing;
     }
@@ -1064,6 +1095,7 @@ void ABattleUnitBase::ResolveArmedBasicAttack(const FUnitDamageRequest& Request,
         Sources.AddUnique(E.SourceSkill);
         return true;
     });
+    if (SkillPresentation) SkillPresentation->RefreshStates();
     // 먼저 소모하여 콜백/Notify가 재진입해도 같은 타격으로 두 번 회복하지 않게 한다.
     const int32 Generation = CombatGeneration;
     for (const TWeakObjectPtr<UUnitSkillBase>& Source : Sources)
@@ -1082,7 +1114,11 @@ void ABattleUnitBase::TickEffects(float Delta)
     bShieldsChanged = Shields.RemoveAll([](const FUnitShield& S) { return S.RemainingSeconds <= 0.f; }) > 0;
     for (FAttackEnhancement& E : AttackEnhancements) if (!E.bConsumeOnHit) E.Remaining -= Delta;
     AttackEnhancements.RemoveAll([](const FAttackEnhancement& E) { return !E.bConsumeOnHit && E.Remaining <= 0.f; });
-    for (UUnitSkillBase* Instance : SkillInstances) Instance->Cooldown = FMath::Max(0.f, Instance->Cooldown - Delta);
+    for (UUnitSkillBase* Instance : SkillInstances)
+    {
+        Instance->Cooldown = FMath::Max(0.f, Instance->Cooldown - Delta);
+        if (bInCombat && IsAlive()) Instance->TickRuntime(Delta);
+    }
     if (bStatsChanged) RecalculateStats();
     if (bShieldsChanged) RefreshShieldTotal();
 }
@@ -1117,7 +1153,12 @@ void ABattleUnitBase::TickPeriodicEffects(float Delta)
             Request.SkillId = EffectId;
             Request.Type = EUnitDamageType::Magical;
             Request.Source = EUnitDamageSource::DamageOverTime;
-            if (Effect->bHealing) ReceiveHealing(Effect->AmountPerTick, Request.Attacker);
+            if (Effect->bHealing)
+            {
+                UUnitSkillBase* PresentationSource = Effect->PresentationSkill.Get();
+                const float Actual = ReceiveHealing(Effect->AmountPerTick, Request.Attacker);
+                if (IsValid(PresentationSource)) PresentationSource->PresentHealing(this, Actual, false);
+            }
             else ReceiveDamage(Request);
             if (CombatGeneration != Generation || !bInCombat || !IsAlive()) return;
             // 피해 콜백에서 상태를 제거하거나 갱신할 수 있으므로 이전 포인터를 다시 쓰지 않는다.
@@ -1134,7 +1175,7 @@ void ABattleUnitBase::TickPeriodicEffects(float Delta)
 }
 
 bool ABattleUnitBase::QueueTileImpact(UUnitSkillBase* Skill, const TArray<ABoardTile*>& Tiles, float Delay, int32 ActionId,
-    const TArray<float>& DamageScales)
+    const TArray<float>& DamageScales, ABoardTile* PresentationCenter)
 {
     if (!bInCombat || !IsAlive() || ActionState != EUnitActionState::Casting || ActiveActionId != ActionId
         || !SkillInstances.IsValidIndex(ActiveSkillIndex) || SkillInstances[ActiveSkillIndex] != Skill) return false;
@@ -1157,6 +1198,14 @@ bool ABattleUnitBase::QueueTileImpact(UUnitSkillBase* Skill, const TArray<ABoard
     Impact.Context = MakeDamage(0.f, EUnitDamageType::Physical, EUnitDamageSource::Skill,
         Impact.Config.SkillId, ActionId, false);
     Impact.Remaining = FMath::Max(0.01f, Positive(Delay));
+    Impact.PresentationPosition = IsValid(PresentationCenter) ? PresentationCenter->GetSurfaceLocation() : Impact.Tiles[0]->GetSurfaceLocation();
+    bool bPreviewSound = true;
+    for (const auto& Tile : Impact.Tiles)
+    {
+        UNiagaraComponent* Preview = Skill->CreateAreaPreview(Tile->GetSurfaceLocation(), Impact.Remaining, bPreviewSound);
+        bPreviewSound = false;
+        if (Preview) Impact.PreviewSystems.Add(Preview);
+    }
     PendingTileImpacts.Add(MoveTemp(Impact));
     return true;
 }
@@ -1165,6 +1214,12 @@ void ABattleUnitBase::TickTileImpacts(float Delta)
 {
     if (!bInCombat || PendingTileImpacts.IsEmpty()) return;
     TArray<FPendingTileImpact> Pending = MoveTemp(PendingTileImpacts);
+    // 피해 콜백에서 전투가 끝나 조기 반환하더라도 로컬 목록의 예고를 남기지 않는다.
+    ON_SCOPE_EXIT
+    {
+        for (const auto& Impact : Pending)
+            for (const auto& Preview : Impact.PreviewSystems) if (UNiagaraComponent* Effect = Preview.Get()) Effect->DestroyComponent();
+    };
     const int32 Generation = CombatGeneration;
     for (FPendingTileImpact& Impact : Pending)
     {
@@ -1175,6 +1230,8 @@ void ABattleUnitBase::TickTileImpacts(float Delta)
             PendingTileImpacts.Add(MoveTemp(Impact));
             continue;
         }
+        for (const auto& Preview : Impact.PreviewSystems) if (UNiagaraComponent* Effect = Preview.Get()) Effect->DestroyComponent();
+        if (UUnitSkillBase* Skill = Impact.Skill.Get()) Skill->PresentAreaImpact(Impact.PresentationPosition, Impact.Context.ActionId);
 
         TArray<TPair<TWeakObjectPtr<ABattleUnitBase>, float>> Targets;
         for (int32 Index = 0; Index < Impact.Tiles.Num(); ++Index)
@@ -1203,6 +1260,7 @@ void ABattleUnitBase::Tick(float DeltaSeconds)
     if (DeltaSeconds <= 0.f || !FMath::IsFinite(DeltaSeconds)) return;
     // 마지막 적 사망으로 StopCombat이 호출된 뒤에도 사망 연출은 끝까지 진행한다.
     TickDeathVisual(DeltaSeconds);
+    if (SkillPresentation) SkillPresentation->RefreshStates();
     if (!bInCombat) return;
     TickProjectiles(DeltaSeconds);
     TickTileImpacts(DeltaSeconds);
@@ -1216,6 +1274,7 @@ void ABattleUnitBase::Tick(float DeltaSeconds)
     TickEffects(DeltaSeconds);
     if (!bInCombat || !IsAlive()) return;
     TickPeriodicEffects(DeltaSeconds);
+    if (SkillPresentation) SkillPresentation->RefreshStates();
     if (!bInCombat || !IsAlive()) return;
     AttackCooldown = FMath::Max(0.f, AttackCooldown - DeltaSeconds);
     RetargetTimer = FMath::Max(0.f, RetargetTimer - DeltaSeconds);
@@ -1237,7 +1296,8 @@ bool ABattleUnitBase::IsEnemyAttackTarget(const ABattleUnitBase* Target) const
 bool ABattleUnitBase::IsCombatStealthed() const
 {
     return bInCombat && IsAlive() && ActionState == EUnitActionState::Casting
-        && !bActionCommitted && StealthActionId > 0 && StealthActionId == ActiveActionId;
+        && ((!bActionCommitted && StealthActionId > 0 && StealthActionId == ActiveActionId)
+            || (VanishActionId > 0 && VanishActionId == ActiveActionId));
 }
 
 void ABattleUnitBase::BeginCastStealth(int32 ActionId)
@@ -1485,12 +1545,59 @@ void ABattleUnitBase::ReportBasicHit(ABattleUnitBase* Target, const FUnitDamageR
 bool ABattleUnitBase::FinishAction(int32 ActionId)
 {
     if (ActionId <= 0 || ActionId != ActiveActionId || ActionState == EUnitActionState::Moving) return false;
+    if (ActionState == EUnitActionState::Casting && ActionElapsed < SkillActionHoldUntil) return false;
+    if (ActionState == EUnitActionState::Casting && bSeparateSkillTiming)
+    {
+        // 일찍 들어온 종료 Notify는 선딜/후딜을 건너뛰지 못한다.
+        // 발동 Notify가 누락되면 몽타주 길이+유예시간 뒤 기존 불발 처리를 허용한다.
+        const float EndTime = bActionCommitted ? SkillRecoveryEndTime
+            : ActionDuration + SkillRecoverySeconds + Positive(CombatPolicy.NotifyTimeoutGraceSeconds);
+        if (ActionElapsed < EndTime) return false;
+    }
     UUnitSkillBase* Finished = ActionState == EUnitActionState::Casting && SkillInstances.IsValidIndex(ActiveSkillIndex) ? SkillInstances[ActiveSkillIndex].Get() : nullptr;
+    EndSkillVanish(ActionId);
+    bSeparateSkillMontages = bSkillCastingStarted = bSkillReleaseStarted = false;
+    ActiveSkillCastingMontage = nullptr;
+    ActiveSkillReleaseMontage = nullptr;
     ActiveActionId = 0; ActiveSkillIndex = INDEX_NONE; ActionTarget.Reset();
     ChangeAction(bIsDead ? EUnitActionState::Dead : EUnitActionState::Idle);
+    if (SkillPresentation) SkillPresentation->RefreshStates();
     if (Finished) Finished->OnCastFinished(ActionId);
     return true;
 }
+void ABattleUnitBase::BeginSkillCastingMontage(int32 ActionId)
+{
+    if (!bSeparateSkillMontages || bSkillCastingStarted || bSkillReleaseStarted || ActiveActionId != ActionId
+        || ActionState != EUnitActionState::Casting || !bInCombat || !IsAlive()) return;
+    bSkillCastingStarted = true;
+    UAnimMontage* Montage = ActiveSkillCastingMontage;
+    if (!IsValid(Montage)) return;
+    if (UAnimInstance* Anim = Body->GetAnimInstance())
+    {
+        // 원본 에셋은 수정하지 않고 이 유닛의 몽타주 인스턴스에서만 섹션을 반복한다.
+        Anim->Montage_Play(Montage, 1.f);
+        if (ActiveActionId != ActionId || !bSeparateSkillMontages || ActionState != EUnitActionState::Casting) return;
+        const int32 SectionCount = Montage->GetNumSections();
+        for (int32 Index = 0; Index < SectionCount; ++Index)
+            Anim->Montage_SetNextSection(Montage->GetSectionName(Index),
+                Montage->GetSectionName((Index + 1) % SectionCount), Montage);
+    }
+}
+
+void ABattleUnitBase::BeginSkillReleaseMontage(int32 ActionId)
+{
+    if (!bSeparateSkillMontages || bSkillReleaseStarted || ActiveActionId != ActionId
+        || ActionState != EUnitActionState::Casting || !bInCombat || !IsAlive()) return;
+    // 먼저 상태를 확정하여 재생 콜백에서 중복 전환하지 못하게 한다.
+    bSkillReleaseStarted = true;
+    if (UAnimInstance* Anim = Body->GetAnimInstance())
+        if (IsValid(ActiveSkillCastingMontage)) Anim->Montage_Stop(0.1f, ActiveSkillCastingMontage);
+    if (ActiveActionId != ActionId || !bSeparateSkillMontages || ActionState != EUnitActionState::Casting) return;
+    if (IsValid(ActiveSkillReleaseMontage))
+        if (UAnimInstance* Anim = Body->GetAnimInstance()) Anim->Montage_Play(ActiveSkillReleaseMontage,
+            ActiveSkillReleaseMontage->GetPlayLength() / FMath::Max(0.01f, SkillRecoverySeconds));
+}
+
 void ABattleUnitBase::TickAction(float Delta)
 {
     const int32 Id = ActiveActionId;
@@ -1526,8 +1633,24 @@ void ABattleUnitBase::TickAction(float Delta)
     else if (ActionState == EUnitActionState::Casting && SkillInstances.IsValidIndex(ActiveSkillIndex))
     {
         const FUnitSkillDefinition Skill = SkillInstances[ActiveSkillIndex]->Settings;
+        if (bSeparateSkillMontages && !bSkillCastingStarted && ActionElapsed >= SkillCastingStartTime
+            && ActionElapsed < ActionDuration)
+        {
+            BeginSkillCastingMontage(Id);
+            if (ActiveActionId != Id || ActionState != EUnitActionState::Casting || !bInCombat) return;
+        }
+        // 발동 Notify를 기다리는 모드도 선딜 종료 후에는 발사 모션으로 넘어가야 한다.
+        if (bSeparateSkillMontages && !bSkillReleaseStarted && ActionElapsed >= ActionDuration)
+        {
+            BeginSkillReleaseMontage(Id);
+            if (ActiveActionId != Id || ActionState != EUnitActionState::Casting || !bInCombat) return;
+        }
         if (!Skill.bUseAnimNotify && !bActionCommitted && ActionElapsed >= ActionDuration) CommitSkillEffect(Id);
-        if (Id == ActiveActionId && ActionElapsed >= ActionDuration + Positive(CombatPolicy.NotifyTimeoutGraceSeconds))
+        const float EndTime = bSeparateSkillTiming
+            ? (bActionCommitted ? SkillRecoveryEndTime
+                : ActionDuration + SkillRecoverySeconds + Positive(CombatPolicy.NotifyTimeoutGraceSeconds))
+            : ActionDuration + Positive(CombatPolicy.NotifyTimeoutGraceSeconds);
+        if (Id == ActiveActionId && ActionElapsed >= FMath::Max(EndTime, SkillActionHoldUntil))
         {
             if (!bActionCommitted) LastValidationMessage = TEXT("Skill Notify missing: action ended without effect; mana was consumed at cast start.");
             FinishAction(Id);
@@ -1576,6 +1699,18 @@ bool ABattleUnitBase::TryCastSkill()
     if (IsEnemyTarget(Target)) FaceLocation(*this, Target->GetActorLocation());
     ActiveActionId = ++ActionSequence; ActiveSkillIndex = Chosen; ActionTarget = Target;
     ActionElapsed = 0.f; ActionDuration = FMath::Max(0.01f, Positive(Skill.CastSeconds)); bActionCommitted = false;
+    SkillActionHoldUntil = 0.f;
+    const UUnitActiveSkill* ActiveSkill = Cast<UUnitActiveSkill>(SkillInstances[Chosen]);
+    bSeparateSkillTiming = ActiveSkill && ActiveSkill->bUseSeparateCastTiming;
+    SkillRecoverySeconds = bSeparateSkillTiming ? Positive(ActiveSkill->RecoverySeconds) : 0.f;
+    SkillRecoveryEndTime = 0.f;
+    if (bSeparateSkillTiming) ActionDuration = Positive(ActiveSkill->WindupSeconds);
+    bSeparateSkillMontages = bSeparateSkillTiming && ActiveSkill->bUseSeparateCastMontages;
+    bSkillCastingStarted = bSkillReleaseStarted = false;
+    SkillCastingStartTime = ActionDuration;
+    if (bSeparateSkillMontages) ActionDuration += Positive(ActiveSkill->CastingSeconds);
+    ActiveSkillCastingMontage = bSeparateSkillMontages ? ActiveSkill->CastingMontage : nullptr;
+    ActiveSkillReleaseMontage = bSeparateSkillMontages ? ActiveSkill->ReleaseMontage : nullptr;
     PreCastMana = CurrentMana; CurrentMana = 0.f;
     const int32 CastId = ActiveActionId;
     SkillInstances[Chosen]->PrepareCast(Target, CastId);
@@ -1584,9 +1719,20 @@ bool ABattleUnitBase::TryCastSkill()
     if (ActiveActionId != CastId || !SkillInstances.IsValidIndex(Chosen)) return true;
     SkillInstances[Chosen]->BeginCast(CastId);
     if (ActiveActionId != CastId || !SkillInstances.IsValidIndex(Chosen)) return true;
-    if (Skill.CastMontage)
-        if (UAnimInstance* Anim = Body->GetAnimInstance()) Anim->Montage_Play(Skill.CastMontage, Skill.CastMontage->GetPlayLength() / ActionDuration);
+    if (bSeparateSkillMontages)
+    {
+        if (SkillCastingStartTime <= 0.f && ActionDuration > 0.f) BeginSkillCastingMontage(CastId);
+    }
+    else if (Skill.CastMontage)
+        if (UAnimInstance* Anim = Body->GetAnimInstance()) Anim->Montage_Play(Skill.CastMontage,
+            Skill.CastMontage->GetPlayLength() / FMath::Max(0.01f, ActionDuration + SkillRecoverySeconds));
+    if (ActiveActionId != CastId || ActionState != EUnitActionState::Casting || !bInCombat) return true;
     SkillInstances[Chosen]->OnCastStarted(CastId);
+    if (ActiveActionId == CastId && bInCombat && IsAlive()) SkillInstances[Chosen]->PresentCastStart();
+    // TryCastSkill은 마나를 사용하는 액티브 경로다. 패시브 Execute에서는 재생하지 않는다.
+    // BP 콜백에서 취소/사망한 시전은 제외하고, 재시전은 같은 컴포넌트를 처음부터 재생한다.
+    if (Definition.bPlayCommonSkillCastEffect && ActiveActionId == CastId && bInCombat && IsAlive() && ActionState == EUnitActionState::Casting
+        && IsValid(SkillCastEffect) && SkillCastEffect->GetAsset()) SkillCastEffect->Activate(true);
     if (ActiveActionId == CastId) { OnManaChanged.Broadcast(this); OnSkillStarted.Broadcast(this, CastId); }
     return true;
 }
@@ -1594,7 +1740,21 @@ bool ABattleUnitBase::CommitSkillEffect(int32 ActionId)
 {
     if (!bInCombat || !IsAlive() || ActionState != EUnitActionState::Casting || ActiveActionId != ActionId || ActionId <= 0
         || bActionCommitted || !SkillInstances.IsValidIndex(ActiveSkillIndex)) return false;
+    // 캐스팅 몽타주의 남은 Notify는 발사 단계로 넘어가기 전에 효과를 발동하지 못한다.
+    if (bSeparateSkillMontages && !bSkillReleaseStarted) return false;
+    // 자동 발동 모드에서 남아 있는 조기 Notify가 숫자로 지정한 선딜을 생략하지 못한다.
+    if (bSeparateSkillTiming && !SkillInstances[ActiveSkillIndex]->Settings.bUseAnimNotify
+        && ActionElapsed < ActionDuration) return false;
     bActionCommitted = true;
+    // 타격 성공뿐 아니라 대상 소멸로 불발된 경우에도 시전 중 발광을 즉시 정리한다.
+    ON_SCOPE_EXIT { if (SkillPresentation) SkillPresentation->RefreshStates(); };
+    if (bSeparateSkillTiming)
+    {
+        // 타이머 방식은 큰 프레임에서도 예정 발동 시각을 기준으로 후딜을 계산한다.
+        // Notify 방식은 실제 Notify가 들어온 시점부터 후딜을 보장한다.
+        const bool bNotify = SkillInstances[ActiveSkillIndex]->Settings.bUseAnimNotify;
+        SkillRecoveryEndTime = (bNotify ? ActionElapsed : FMath::Min(ActionElapsed, ActionDuration)) + SkillRecoverySeconds;
+    }
     ABattleUnitBase* Target = ActionTarget.Get();
     // 시전 대상이 사망해도 자동 이전하지 않는다. 일반 시전 불발은 마나 미환불이 임시 정책이다.
     if (SkillInstances[ActiveSkillIndex]->RequiresLivingCastTarget()
@@ -1636,9 +1796,13 @@ void ABattleUnitBase::ExecuteSkillPayload(UUnitSkillBase* Instance, ABattleUnitB
         FPendingProjectile Shot; Shot.Target = Target; Shot.Skill = Skill; Shot.SkillInstance = Instance; Shot.EffectValues = Values; Shot.Damage = Context;
         Shot.Speed = Skill.ProjectileSpeed; Shot.Lifetime = Skill.ProjectileMaxLifetime;
         Shot.Visual = Skill.ProjectileVisual;
-        LaunchProjectile(MoveTemp(Shot));
+        if (LaunchProjectile(MoveTemp(Shot))) Instance->PresentRelease(ActionId);
     }
-    else Instance->ApplyImpact(Skill, Target, Values, Context);
+    else
+    {
+        Instance->PresentRelease(ActionId);
+        Instance->ApplyImpact(Skill, Target, Values, Context);
+    }
 }
 void ABattleUnitBase::DispatchTrigger(EUnitTrigger Trigger, const FUnitDamageRequest& Context, const FUnitDamageResult& Result)
 {
@@ -1843,6 +2007,7 @@ bool FBerserkerRageTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Set star level"), Unit->SetStarLevel(Stars));
         Unit->StartCombat();
         const float MaxHP = Unit->FinalStats.MaxHealth;
+        UBerserkerRageSkill* Rage = CastChecked<UBerserkerRageSkill>(Unit->GetEquippedSkills()[0]);
         const auto Damage = [Unit](float Amount)
         {
             FUnitDamageRequest Request;
@@ -1856,21 +2021,26 @@ bool FBerserkerRageTest::RunTest(const FString& Parameters)
         };
         TestFalse(TEXT("Passive-only unit does not use mana"), Unit->UsesMana());
         CheckSpeed(TEXT("Full health uses base attack speed"), 0.75f);
+        TestEqual(TEXT("Full health hides rage aura"), Rage->GetRageAuraIntensity(), 0.f);
         Damage(MaxHP * 0.5f);
         CheckSpeed(TEXT("Half health grants 40 percent attack speed"), 1.05f);
+        TestTrue(TEXT("Aura follows actual bonus relative to its cap"), FMath::IsNearlyEqual(Rage->GetRageAuraIntensity(), 0.625f));
         Unit->AddShield(TEXT("Support"), 50.f, 4.f);
         TestEqual(TEXT("Shield absorbs the next hit"), Damage(50.f).HealthDamage, 0.f);
         CheckSpeed(TEXT("Shield does not affect health-based bonus"), 1.05f);
         Damage(MaxHP * 0.4f);
         CheckSpeed(TEXT("Low health bonus caps at 64 percent"), 1.23f);
+        TestEqual(TEXT("Capped passive has full aura intensity"), Rage->GetRageAuraIntensity(), 1.f);
         Unit->ReceiveHealing(MaxHP * 0.65f, Unit);
         CheckSpeed(TEXT("Healing to 75 percent health lowers the bonus"), 0.9f);
+        TestTrue(TEXT("Healing weakens aura"), FMath::IsNearlyEqual(Rage->GetRageAuraIntensity(), 0.3125f, 0.0001f));
         Unit->SetOvertimeBonuses(0.2f, 1.f);
         CheckSpeed(TEXT("Passive and other attack speed bonuses add before multiplying base"), 1.05f);
         Unit->ReceiveHealing(MaxHP, Unit);
         CheckSpeed(TEXT("Full heal removes the passive bonus"), 0.9f);
         Damage(MaxHP * 0.5f);
         Unit->StopCombat();
+        TestEqual(TEXT("Combat end hides rage aura even at low health"), Rage->GetRageAuraIntensity(), 0.f);
         TestTrue(TEXT("Reset into next round"), Unit->ResetForRound());
         CheckSpeed(TEXT("Round reset restores base attack speed"), 0.75f);
     }

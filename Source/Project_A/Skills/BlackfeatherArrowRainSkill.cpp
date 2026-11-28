@@ -70,6 +70,9 @@ void UBlackfeatherArrowRainSkill::Execute_Implementation(ABattleUnitBase* Target
     }
 
     const float Delay = FMath::IsFinite(ImpactDelaySeconds) ? FMath::Max(0.01f, ImpactDelaySeconds) : 0.5f;
-    if (BestCenter && OwnerUnit->QueueTileImpact(this, BestTiles, Delay, ActionId))
+    if (BestCenter && OwnerUnit->QueueTileImpact(this, BestTiles, Delay, ActionId, {}, BestCenter))
+    {
+        PresentRelease(ActionId);
         OnArrowRainLaunched(BestCenter, BestTiles, Delay);
+    }
 }

@@ -43,6 +43,10 @@ void UImperialBlessingSkill::Execute_Implementation(ABattleUnitBase* Target, int
     {
         if (!IsValid(Caster) || Caster->ActiveActionId != ActionId) return;
         if (ABattleUnitBase* Unit = Ally.Get())
-            Unit->ApplyPeriodicHealing(BlessingId, Caster, Healing, Duration, AttackDamageBonus, AbilityPowerBonus);
+            if (Unit->ApplyPeriodicHealing(BlessingId, Caster, Healing, Duration, AttackDamageBonus, AbilityPowerBonus, this))
+            {
+                PresentRelease(ActionId);
+                PresentState(Unit, BlessingId, ESkillVisualState::Periodic, ActionId);
+            }
     }
 }

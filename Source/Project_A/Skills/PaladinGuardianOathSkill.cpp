@@ -14,7 +14,7 @@ FUnitSkillDefinition UPaladinGuardianOathSkill::BuildSettings() const
     return Config;
 }
 
-void UPaladinGuardianOathSkill::Execute_Implementation(ABattleUnitBase*, int32)
+void UPaladinGuardianOathSkill::Execute_Implementation(ABattleUnitBase*, int32 ActionId)
 {
     ABattleUnitBase* Caster = OwnerUnit;
     if (!IsValid(Caster) || !Caster->bInCombat || !Caster->IsAlive()) return;
@@ -56,6 +56,9 @@ void UPaladinGuardianOathSkill::Execute_Implementation(ABattleUnitBase*, int32)
     const float Amount = ShieldAt100AP * (Caster->FinalStats.AbilityPower / 100.f);
     const bool bSelfApplied = Caster->AddShield(Settings.SkillId, Amount, ShieldDuration);
     const bool bAllyApplied = IsValid(Ally) && Ally->AddShield(Settings.SkillId, Amount, ShieldDuration);
+    if (bSelfApplied || bAllyApplied) PresentRelease(ActionId);
+    if (bSelfApplied) PresentState(Caster, Settings.SkillId, ESkillVisualState::Shield, ActionId);
+    if (bAllyApplied) PresentState(Ally, Settings.SkillId, ESkillVisualState::Shield, ActionId);
     if (bSelfApplied && IsValid(Caster)) OnProtectionApplied(Caster);
     if (bAllyApplied && IsValid(Ally)) OnProtectionApplied(Ally);
 }

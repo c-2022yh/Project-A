@@ -18,6 +18,8 @@ public:
     FGuid FindUnitId(const ABattleUnitBase* Actor) const;
     TArray<FName> GetActorEquipment(FGuid Id) const { return EquipmentByUnit.FindRef(Id); }
     const UDataTable* GetUnitDefinitions() const { return UnitDefinitions; }
+    // 합성 직전의 빈 벤치 위치를 연출용으로 조회한다. 실제 슬롯은 점유하지 않는다.
+    bool GetFreeBenchVisualTransform(FUnitPosition Position, FTransform& Transform) const;
 
     virtual FUnitPosition GetUnitPosition_Implementation(FGuid Id) const override;
     virtual FGuid GetOccupant_Implementation(FUnitPosition Position) const override;

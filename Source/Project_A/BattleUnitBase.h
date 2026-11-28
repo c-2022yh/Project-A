@@ -17,6 +17,10 @@ class UMaterialInstanceDynamic;
 class UWidgetComponent;
 class UUnitStatusWidget;
 class UUnitSkillBase;
+class AMergeMaterialVisual;
+class UNiagaraComponent;
+class USkillPresentationComponent;
+enum class ESkillVisualState : uint8;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBattleUnitEvent, ABattleUnitBase*, Unit);
 DECLARE_DELEGATE_RetVal(TArray<FName>, FUnitEquipmentQuery);
@@ -53,6 +57,9 @@ protected:
 public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<USceneComponent> SceneRoot;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<USceneComponent> VisualRoot;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<USkillPresentationComponent> SkillPresentation;
+    // 공통 BP에서 Niagara Asset을 한 번 지정한다. 액티브 시전 시작에만 짧게 재생한다.
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UNiagaraComponent> SkillCastEffect;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<USkeletalMeshComponent> Body;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UStaticMeshComponent> MainHand;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UStaticMeshComponent> OffHand;
@@ -125,6 +132,10 @@ public:
     // BP에서는 이펙트/사운드/별 표시만 처리하고 실제 합성이나 유닛 이동을 다시 실행하지 않는다.
     UFUNCTION(BlueprintImplementableEvent, Category="Unit|Presentation", meta=(DisplayName="Unit Merged"))
     void ReceiveMerged(const TArray<FVector>& MaterialLocations, int32 UnspawnedMaterialCount);
+    // 사라지는 1성의 외형 전용 Actor. 기본 클래스로 바로 동작하며 BP 자식으로 모션/페이드 조절 가능.
+    // None으로 지정하면 재료 사망/페이드 연출만 생략한다. 실제 합성과 결과 유닛 BP 이벤트는 유지한다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Unit|Presentation")
+    TSubclassOf<AMergeMaterialVisual> MergeMaterialVisualClass;
     UFUNCTION(BlueprintSetter) void SetTeamType(EBattleTeam Team);
     // 아이템/강화 소유권은 외부가 관리한다. 같은 SourceId는 교체하고 서로 다른 값은 함께 적용한다.
     UFUNCTION(BlueprintCallable, Category="Unit|Stats") bool ApplyUpgrade(FName SourceId, const FUnitStatModifier& Modifier);
@@ -150,6 +161,8 @@ public:
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool CommitFollowupAttackHit(int32 ActionId);
     UFUNCTION(BlueprintPure, Category="Unit|Combat") bool IsCombatStealthed() const;
     void BeginCastStealth(int32 ActionId);
+    bool BeginSkillVanish(int32 ActionId);
+    void EndSkillVanish(int32 ActionId = 0);
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool TryCastSkill();
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool CommitSkillEffect(int32 ActionId);
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool FinishAction(int32 ActionId);
@@ -161,12 +174,14 @@ public:
     UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool RemoveEffect(FName EffectId);
     UFUNCTION(BlueprintPure, Category="Unit|Effects") float GetPeriodicDamageRemaining(FName EffectId) const;
     bool ApplyPeriodicMagicDamage(FName EffectId, ABattleUnitBase* Source, int32 ActionId, float DamagePerTick,
-        float SecondsPerTick, int32 TickCount, float MagicResistanceReduction);
+        float SecondsPerTick, int32 TickCount, float MagicResistanceReduction, UUnitSkillBase* PresentationSkill = nullptr);
     bool ApplyPeriodicHealing(FName EffectId, ABattleUnitBase* Source, float HealingPerTick, int32 TickCount,
-        float AttackDamageBonus, float AbilityPowerBonus);
+        float AttackDamageBonus, float AbilityPowerBonus, UUnitSkillBase* PresentationSkill = nullptr);
     float GetAbilityPowerWithoutPeriodicEffect(FName EffectId) const;
     bool QueueTileImpact(UUnitSkillBase* Skill, const TArray<ABoardTile*>& Tiles, float Delay, int32 ActionId,
-        const TArray<float>& DamageScales = {});
+        const TArray<float>& DamageScales = {}, ABoardTile* PresentationCenter = nullptr);
+    bool HasSkillPresentationState(FName EffectId, ESkillVisualState Kind, const UUnitSkillBase* SourceSkill) const;
+    bool HoldSkillActionFor(const UUnitSkillBase* Skill, int32 ActionId, float Seconds);
     const TArray<TObjectPtr<ABattleUnitBase>>& GetCombatRoster() const { return CombatRoster; }
     bool IsEnemyTarget(const ABattleUnitBase* Target) const;
     bool IsEnemyAttackTarget(const ABattleUnitBase* Target) const;
@@ -192,6 +207,7 @@ private:
     friend class UUnitSkillBase;
     struct FPeriodicEffect
     {
+        TWeakObjectPtr<UUnitSkillBase> PresentationSkill;
         TWeakObjectPtr<ABattleUnitBase> Source;
         int32 SourceGeneration = 0;
         int32 ActionId = 0;
@@ -212,6 +228,8 @@ private:
     float PeriodicAbilityPowerBonus = 0.f;
     struct FPendingTileImpact
     {
+        TArray<TWeakObjectPtr<UNiagaraComponent>> PreviewSystems;
+        FVector PresentationPosition = FVector::ZeroVector;
         TArray<TWeakObjectPtr<ABoardTile>> Tiles;
         TArray<float> DamageScales;
         TWeakObjectPtr<UUnitSkillBase> Skill;
@@ -280,6 +298,13 @@ private:
     float ActiveAttackCriticalMultiplier = 1.f;
     float FollowupAttackTimeRatio = 0.f;
     int32 StealthActionId = 0;
+    int32 VanishActionId = 0;
+    struct FVanishedPart
+    {
+        TWeakObjectPtr<USceneComponent> Component;
+        bool bWasHidden = false;
+    };
+    TArray<FVanishedPart> VanishedParts;
     bool bHasFollowupAttack = false;
     bool bFollowupAttackCommitted = false;
     bool bFollowupUsesNotify = false;
@@ -292,6 +317,17 @@ private:
     float AttackCooldown = 0.f;
     float ActionElapsed = 0.f;
     float ActionDuration = 0.f;
+    float SkillActionHoldUntil = 0.f;
+    // 시전 시작 때 복사한다. 후딜 중 BP 기본값 변경이나 조기 FinishAction으로 단축하지 않는다.
+    bool bSeparateSkillTiming = false;
+    float SkillRecoverySeconds = 0.f;
+    float SkillRecoveryEndTime = 0.f;
+    bool bSeparateSkillMontages = false;
+    bool bSkillCastingStarted = false;
+    bool bSkillReleaseStarted = false;
+    float SkillCastingStartTime = 0.f;
+    UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveSkillCastingMontage;
+    UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveSkillReleaseMontage;
     float RetargetTimer = 0.f;
     float BlockedSeconds = 0.f;
     float PreCastMana = 0.f;
@@ -329,6 +365,8 @@ private:
     void TickTileImpacts(float Delta);
     void TickProjectiles(float Delta);
     void TickAction(float Delta);
+    void BeginSkillCastingMontage(int32 ActionId);
+    void BeginSkillReleaseMontage(int32 ActionId);
     void Think();
     void FindTarget();
     bool IsInRange(const ABattleUnitBase* Target, int32 Range) const;

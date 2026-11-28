@@ -17,6 +17,16 @@ namespace
     const FName ShopEquipmentId(TEXT("ShopEquipment"));
 }
 
+bool UMainMapShopPlacement::GetFreeBenchVisualTransform(FUnitPosition Position, FTransform& Transform) const
+{
+    if (!IsValid(Mode) || !IsValid(Mode->BoardManager) || Position.Location != EUnitLocation::Bench) return false;
+    ABenchTile* Slot = Mode->BoardManager->GetBenchSlot(Position.Column);
+    if (!IsValid(Slot) || !Slot->CanPlaceUnit()) return false;
+    // 실제 유닛과 같은 바닥 위 1cm, 대기 회전 180도를 사용한다. 점유 상태는 바꾸지 않는다.
+    Transform = FTransform(FRotator(0.f, 180.f, 0.f), Slot->GetSurfaceLocation() + FVector(0.f, 0.f, 1.f));
+    return true;
+}
+
 bool UMainMapShopPlacement::Initialize(AAutoBattleGameMode& InMode, ARosterManager& Roster, AItemManager& InItems)
 {
     if (!Roster.Units.IsEmpty() || !IsValid(InMode.BoardManager)) return false;

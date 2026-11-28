@@ -109,8 +109,9 @@ void UElementalistSkill::BeginCast(int32 ActionId)
     // 다음 주문의 마나는 바로 표시하고, 진행 중인 주문의 설정은 효과 처리까지 유지한다.
     NextForm = CastingForm == EElementalForm::Fire ? EElementalForm::Frost : EElementalForm::Fire;
     OwnerUnit->RecalculateStats();
-    // 유성 타이머는 모션 완료 시점이 아닌 시전 시작부터 돈다.
-    if (CastingForm == EElementalForm::Fire) OwnerUnit->CommitSkillEffect(ActionId);
+    // 유성 예고/착탄 예약은 시전 시작에 고정한다. 선딜/캐스팅/발사 Notify와 독립적이다.
+    // 공통 CommitSkillEffect를 조기 호출하면 새 타이밍의 선딜 제한에 막히므로 예약만 따로 처리한다.
+    if (CastingForm == EElementalForm::Fire) QueueMeteorAtCastStart(ActionId);
     if (IsValid(OwnerUnit) && OwnerUnit->ActiveActionId == ActionId) OnFormChanged(NextForm);
 }
 
@@ -126,6 +127,11 @@ void UElementalistSkill::Execute_Implementation(ABattleUnitBase* Target, int32 A
         Super::Execute_Implementation(Target, ActionId);
         return;
     }
+    // 유성은 BeginCast에서 이미 한 번 예약했다. 모션 종료/중복 Notify로 다시 예약하지 않는다.
+}
+
+void UElementalistSkill::QueueMeteorAtCastStart(int32 ActionId)
+{
     ABoardTile* Center = MeteorCenter.Get();
     MeteorCenter.Reset();
     if (!IsValid(Center) || !IsValid(OwnerUnit) || !IsValid(OwnerUnit->BoardManager)) return;

@@ -31,6 +31,8 @@ void UUnitSkillBase::ClearExecution()
 void UUnitSkillBase::ResetRuntime()
 {
     ClearExecution();
+    PresentedReleases.Reset(); PresentedAreas.Reset(); ImpactSounds.Reset(); AppliedSounds.Reset(); AreaImpactSounds.Reset();
+    PresentedImpacts.Reset(); PresentedApplications.Reset();
     Counter = 0;
     Cooldown = 0.f;
     OnRoundReset();
@@ -100,7 +102,8 @@ void UKnightShieldSkill::ApplyImpact_Implementation(const FUnitSkillDefinition& 
     {
         const FUnitSkillEffect& Effect = Config.Effects[Index];
         for (ABattleUnitBase* Unit : GetEffectTargets(Config, Target, Effect.bApplyToSelf))
-            Unit->AddShield(GetEffectId(Config, Index), Values.IsValidIndex(Index) ? Values[Index] : 0.f, Effect.Duration);
+            if (Unit->AddShield(GetEffectId(Config, Index), Values.IsValidIndex(Index) ? Values[Index] : 0.f, Effect.Duration))
+                PresentState(Unit, GetEffectId(Config, Index), ESkillVisualState::Shield, Context.ActionId);
     }
 }
 
@@ -121,7 +124,8 @@ void UMageFireballSkill::ApplyImpact_Implementation(const FUnitSkillDefinition& 
         {
             FUnitDamageRequest Damage = Context; Damage.Victim = Unit; Damage.DamageId = FGuid::NewGuid();
             Damage.RawDamage = Values.IsValidIndex(Index) ? Values[Index] : 0.f;
-            Damage.Type = Effect.DamageType; Damage.bCritical = false; Unit->ReceiveDamage(Damage);
+            Damage.Type = Effect.DamageType; Damage.bCritical = false;
+            if (Unit->ReceiveDamage(Damage).bApplied) PresentImpact(Unit, Context.ActionId);
         }
     }
 }
@@ -138,12 +142,27 @@ void UArcherRapidFireSkill::ApplyImpact_Implementation(const FUnitSkillDefinitio
     const TArray<float>& Values, const FUnitDamageRequest& Context)
 {
     if (!IsValid(OwnerUnit)) return;
+    const bool bCommonState = Presentation.State.IsConfigured();
+    if (bCommonState) ClearRapidFireVisual();
     for (int32 Index = 0; Index < Config.Effects.Num(); ++Index)
     {
         const FUnitSkillEffect& Effect = Config.Effects[Index];
         const FUnitStatModifier& Modifier = OwnerUnit->StarLevel == 2 && Effect.bOverrideModifierAtTwoStars ? Effect.TwoStarModifier : Effect.Modifier;
         for (ABattleUnitBase* Unit : GetEffectTargets(Config, Target, Effect.bApplyToSelf))
-            Unit->AddModifier(GetEffectId(Config, Index), Modifier, Effect.Duration);
+        {
+            const FName EffectId = GetEffectId(Config, Index);
+            if (Unit->AddModifier(EffectId, Modifier, Effect.Duration) && Unit == OwnerUnit)
+            {
+                RapidFireVisualEffectIds.Add(EffectId);
+                PresentState(Unit, EffectId, ESkillVisualState::Modifier, Context.ActionId);
+            }
+        }
+    }
+    if (!bCommonState && !RapidFireVisualEffectIds.IsEmpty())
+    {
+        OwnerUnit->OnStatsChanged.AddUniqueDynamic(this, &UArcherRapidFireSkill::RefreshRapidFireVisual);
+        OwnerUnit->OnUnitDied.AddUniqueDynamic(this, &UArcherRapidFireSkill::RefreshRapidFireVisual);
+        RefreshRapidFireVisual(OwnerUnit);
     }
 }
 
@@ -201,12 +220,17 @@ void UUnitSkillBase::ApplyImpact_Implementation(const FUnitSkillDefinition& Skil
                 {
                     FUnitDamageRequest Damage = Context; Damage.RawDamage = Value; Damage.Type = Effect.DamageType;
                     Damage.Victim = Unit; Damage.DamageId = FGuid::NewGuid(); Damage.bCritical = false;
-                    Unit->ReceiveDamage(Damage); break;
+                    if (Unit->ReceiveDamage(Damage).bApplied) PresentImpact(Unit, Context.ActionId);
+                    break;
                 }
-                case EUnitEffectKind::Healing: Unit->ReceiveHealing(Value, Owner); break;
-                case EUnitEffectKind::Shield: Unit->AddShield(EffectId, Value, Effect.Duration); break;
+                case EUnitEffectKind::Healing: PresentHealing(Unit, Unit->ReceiveHealing(Value, Owner)); break;
+                case EUnitEffectKind::Shield:
+                    if (Unit->AddShield(EffectId, Value, Effect.Duration)) PresentState(Unit, EffectId, ESkillVisualState::Shield, Context.ActionId);
+                    break;
                 case EUnitEffectKind::Modifier:
-                    Unit->AddModifier(EffectId, Owner->StarLevel == 2 && Effect.bOverrideModifierAtTwoStars ? Effect.TwoStarModifier : Effect.Modifier, Effect.Duration); break;
+                    if (Unit->AddModifier(EffectId, Owner->StarLevel == 2 && Effect.bOverrideModifierAtTwoStars ? Effect.TwoStarModifier : Effect.Modifier, Effect.Duration))
+                        PresentState(Unit, EffectId, ESkillVisualState::Modifier, Context.ActionId);
+                    break;
                 case EUnitEffectKind::Mana: Unit->GainMana(Value); break;
                 case EUnitEffectKind::PermanentGrowth: Unit->AddPermanentGrowth(EffectId, Effect.GrowthStat, Value, Effect.GrowthLimitPerCombat); break;
                 case EUnitEffectKind::EmpowerNextAttack:

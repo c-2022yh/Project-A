@@ -69,6 +69,7 @@ public:
     virtual void Execute_Implementation(ABattleUnitBase* Target, int32 ActionId) override;
 
 private:
+    void QueueMeteorAtCastStart(int32 ActionId);
     EElementalForm NextForm = EElementalForm::Frost;
     EElementalForm CastingForm = EElementalForm::Frost;
     TWeakObjectPtr<ABoardTile> MeteorCenter;

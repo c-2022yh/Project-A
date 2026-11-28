@@ -1,5 +1,9 @@
 # 클래스 기반 유닛 스킬
 
+1~3코스트의 공통 이펙트·사운드·무기 발광 설정은 [SkillPresentationSetup.md](../Presentation/SkillPresentationSetup.md)를 참고한다.
+
+5코스트 원소술사 수정 및 비숍 신규 스킬의 코드/DT/BP 설정은 [Cost5SkillSetup.md](Cost5SkillSetup.md)를 참고한다. 가디언은 제외한다.
+
 2026-11-17: 공통 유닛의 이동·평타·피격·사망은 유지하고 스킬을 유닛별 UObject 인스턴스로 분리했다.
 
 ## 실제 구성

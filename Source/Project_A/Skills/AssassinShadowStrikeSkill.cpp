@@ -46,3 +46,10 @@ void UAssassinShadowStrikeSkill::Execute_Implementation(ABattleUnitBase* Target,
         Target = SelectTarget_Implementation();
     if (IsValid(Target)) Super::Execute_Implementation(Target, ActionId);
 }
+
+ABattleUnitBase* UAssassinShadowStrikeSkill::ResolveArrivalTarget(ABattleUnitBase* Target) const
+{
+    // 사라져 있는 동안 대상이 죽거나 착지 칸이 막혀도 무희의 기존 재선택 규칙을 유지한다.
+    if (ABattleUnitBase* Existing = Super::ResolveArrivalTarget(Target)) return Existing;
+    return SelectTarget_Implementation();
+}

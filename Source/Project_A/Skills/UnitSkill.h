@@ -4,9 +4,15 @@
 #include "UObject/Object.h"
 #include "../UnitTypes.h"
 #include "UnitSkillProgress.h"
+#include "../Presentation/SkillPresentationTypes.h"
 #include "UnitSkill.generated.h"
 
 class ABattleUnitBase;
+class UNiagaraSystem;
+class UNiagaraComponent;
+class UStaticMeshComponent;
+class UMaterialInterface;
+class UMaterialInstanceDynamic;
 
 // BP 기본값은 설정, 생성된 객체의 Counter/Cooldown은 유닛별 실행 상태다.
 // 유닛이 마나와 시전을 관리하고 스킬은 대상 선택과 효과 실행을 확장한다.
@@ -16,6 +22,7 @@ class PROJECT_A_API UUnitSkillBase : public UObject
     GENERATED_BODY()
 public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Skill") FUnitSkillDefinition Settings;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Presentation") FUnitSkillPresentation Presentation;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Skill|Runtime") TObjectPtr<ABattleUnitBase> OwnerUnit;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Skill|Runtime") int32 Counter = 0;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Skill|Runtime") float Cooldown = 0.f;
@@ -52,7 +59,16 @@ public:
     // 현재 체력 비율에 따라 공통 공속 계산에 더할 보너스다.
     virtual float GetHealthBasedAttackSpeedBonus(float HealthRatio) const { return 0.f; }
     virtual bool MergePersistentProgress(const FUnitSkillProgress& Kept, const FUnitSkillProgress& Material, FUnitSkillProgress& Out) const;
-    void ClearExecution();
+    virtual void ClearExecution();
+    virtual void TickRuntime(float DeltaSeconds) {}
+    void PresentCastStart();
+    void PresentRelease(int32 ActionId);
+    void PresentImpact(ABattleUnitBase* Target, int32 ActionId);
+    void PresentState(ABattleUnitBase* Target, FName EffectId, ESkillVisualState Kind, int32 ActionId);
+    void PresentHealing(ABattleUnitBase* Target, float Actual, bool bSound = true);
+    void PresentMovement(const FVector& From, const FVector& To, bool bDeparture = true, bool bArrival = true);
+    UNiagaraComponent* CreateAreaPreview(const FVector& Position, float Delay, bool bSound);
+    void PresentAreaImpact(const FVector& Position, int32 ActionId, const FRotator& Direction = FRotator::ZeroRotator);
     virtual void ResetRuntime();
     UFUNCTION(BlueprintNativeEvent, Category="Skill") bool CanUse(ABattleUnitBase* Target) const;
     virtual bool CanUse_Implementation(ABattleUnitBase* Target) const;
@@ -76,6 +92,9 @@ public:
 protected:
     TArray<ABattleUnitBase*> GetEffectTargets(const FUnitSkillDefinition& Config, ABattleUnitBase* Target, bool bSelf) const;
     static FName GetEffectId(const FUnitSkillDefinition& Config, int32 Index);
+private:
+    TSet<int32> PresentedReleases, PresentedAreas, ImpactSounds, AppliedSounds, AreaImpactSounds;
+    TSet<uint64> PresentedImpacts, PresentedApplications;
 };
 
 UCLASS(Abstract, Blueprintable)
@@ -84,6 +103,22 @@ class PROJECT_A_API UUnitActiveSkill : public UUnitSkillBase
     GENERATED_BODY()
 public:
     UUnitActiveSkill();
+    // 기존 BP는 CastSeconds 방식 그대로 유지한다. 켠 스킬만 선딜/후딜을 별도로 사용한다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Timing")
+    bool bUseSeparateCastTiming = false;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Timing", meta=(EditCondition="bUseSeparateCastTiming", ClampMin="0", Units="s", ToolTip="선딜. 몽타주 분리 모드에서는 기 모으기 모션을 시작하기 전 대기 시간이다. 기존 단일 몽타주 모드에서는 자동 발동 전 시간이다."))
+    float WindupSeconds = 0.3f;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Timing", meta=(EditCondition="bUseSeparateCastTiming && bUseSeparateCastMontages", ClampMin="0", Units="s", ToolTip="선딜 이후 기를 모으는 시간. 캐스팅 몽타주를 원래 속도로 반복하고 이 시간이 끝나면 발사 모션으로 전환한다."))
+    float CastingSeconds = 0.7f;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Timing", meta=(EditCondition="bUseSeparateCastTiming", ClampMin="0", Units="s", ToolTip="효과 발동/투사체 발사 이후 다음 행동까지의 후딜. 투사체 비행/명중 시간과 별개다."))
+    float RecoverySeconds = 0.2f;
+    // 같은 캐스팅/발사 동작을 공유해도 스킬마다 각 단계의 시간을 다르게 지정할 수 있다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Animation", meta=(EditCondition="bUseSeparateCastTiming", ToolTip="별도 선딜/후딜 사용 시, 캐스팅과 발사 몽타주를 나누어 재생한다. 기존 Settings의 Cast Montage는 사용하지 않는다."))
+    bool bUseSeparateCastMontages = false;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Animation", meta=(EditCondition="bUseSeparateCastTiming && bUseSeparateCastMontages", ToolTip="기를 모으는 몽타주. Casting Seconds 동안 원래 속도로 반복한다. None이면 이 단계의 모션만 생략한다."))
+    TObjectPtr<UAnimMontage> CastingMontage = nullptr;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Animation", meta=(EditCondition="bUseSeparateCastTiming && bUseSeparateCastMontages", ToolTip="기를 모은 뒤 전환할 발사 몽타주. Recovery Seconds 길이에 맞춰 재생한다. Notify 모드의 발사 Notify는 이 몽타주에 둔다."))
+    TObjectPtr<UAnimMontage> ReleaseMontage = nullptr;
 };
 
 UCLASS(Abstract, Blueprintable)
@@ -120,7 +155,28 @@ class PROJECT_A_API UArcherRapidFireSkill : public UUnitActiveSkill
     GENERATED_BODY()
 public:
     UArcherRapidFireSkill();
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Rapid Fire|Visual", meta=(ToolTip="속사 버프 동안 활에 붙여 재생할 Niagara. 메시가 있는 OffHand를 우선하고 없으면 MainHand를 사용한다."))
+    TObjectPtr<UNiagaraSystem> RapidFireEffectSystem = nullptr;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Rapid Fire|Visual")
+    FName RapidFireSocketName = NAME_None;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Rapid Fire|Visual")
+    FVector RapidFireEffectOffset = FVector::ZeroVector;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Rapid Fire|Visual")
+    FVector RapidFireEffectScale = FVector::OneVector;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Rapid Fire|Visual", meta=(ClampMin="0", ToolTip="속사 중 활의 RapidFireGlow 값. 0이면 머티리얼 발광을 사용하지 않는다. 색은 머티리얼의 RapidFireGlowColor 기본값을 사용한다."))
+    float RapidFireGlowStrength = 15.f;
     virtual void ApplyImpact_Implementation(const FUnitSkillDefinition& Config, ABattleUnitBase* Target, const TArray<float>& Values, const FUnitDamageRequest& Context) override;
+    virtual void ResetRuntime() override;
+private:
+    TSet<FName> RapidFireVisualEffectIds;
+    TWeakObjectPtr<UNiagaraComponent> RapidFireVisual;
+    TWeakObjectPtr<UStaticMeshComponent> RapidFireGlowWeapon;
+    UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInterface>> RapidFireOriginalMaterials;
+    UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> RapidFireGlowMaterials;
+    UFUNCTION() void RefreshRapidFireVisual(ABattleUnitBase* Unit);
+    void ClearRapidFireVisual();
+    void UpdateRapidFireGlow(UStaticMeshComponent* Weapon);
+    void ClearRapidFireGlow();
 };
 UCLASS(Blueprintable)
 class PROJECT_A_API URogueWeakPointSkill : public UUnitActiveSkill

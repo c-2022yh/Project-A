@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Templates/SubclassOf.h"
 #include "UnitSkillProgress.generated.h"
 
 class UUnitSkillBase;

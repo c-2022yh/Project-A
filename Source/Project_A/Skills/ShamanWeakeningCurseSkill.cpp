@@ -65,7 +65,12 @@ void UShamanWeakeningCurseSkill::Execute_Implementation(ABattleUnitBase*, int32 
 
     const float DamageAt100AP = OwnerUnit->StarLevel == 2 ? TwoStarDamagePerTickAt100AP : OneStarDamagePerTickAt100AP;
     const float TickDamage = DamageAt100AP * (OwnerUnit->FinalStats.AbilityPower / 100.f);
-    First->ApplyPeriodicMagicDamage(CurseId, OwnerUnit, ActionId, TickDamage, TickInterval, TickCount, MagicResistanceReduction);
+    bool bApplied = First->ApplyPeriodicMagicDamage(CurseId, OwnerUnit, ActionId, TickDamage, TickInterval, TickCount, MagicResistanceReduction, this);
+    if (bApplied) PresentState(First, CurseId, ESkillVisualState::Periodic, ActionId);
     if (IsValid(Second))
-        Second->ApplyPeriodicMagicDamage(CurseId, OwnerUnit, ActionId, TickDamage, TickInterval, TickCount, MagicResistanceReduction);
+        if (Second->ApplyPeriodicMagicDamage(CurseId, OwnerUnit, ActionId, TickDamage, TickInterval, TickCount, MagicResistanceReduction, this))
+        {
+            bApplied = true; PresentState(Second, CurseId, ESkillVisualState::Periodic, ActionId);
+        }
+    if (bApplied) PresentRelease(ActionId);
 }

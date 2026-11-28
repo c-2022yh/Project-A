@@ -23,4 +23,12 @@ public:
     virtual float GetHealthBasedAttackSpeedBonus(float HealthRatio) const override;
     virtual void OnBasicAttackLanded(const FUnitDamageResult& Result) override;
     virtual bool ShouldActivate_Implementation(EUnitTrigger Event, const FUnitDamageRequest& Context, const FUnitDamageResult& Result) override;
+    virtual void TickRuntime(float DeltaSeconds) override;
+    virtual void ClearExecution() override;
+    // 공속 보너스 상한에 대한 실제 패시브 강도. 전투 밖/풀피/사망 시 0이다.
+    float GetRageAuraIntensity() const;
+private:
+    TWeakObjectPtr<UNiagaraComponent> RageAura;
+    float LastAuraIntensity = -1.f;
+    void ClearRageAura();
 };

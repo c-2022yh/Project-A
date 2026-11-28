@@ -30,6 +30,10 @@ void UThunderMageLightningSkill::ApplyImpact_Implementation(const FUnitSkillDefi
     Damage.RawDamage = FMath::IsFinite(Raw) ? FMath::Max(0.f, Raw) : 0.f;
     Damage.Type = EUnitDamageType::Magical;
     Damage.DamageId = FGuid::NewGuid();
-    if (Damage.RawDamage <= 0.f || Target->ReceiveDamage(Damage).bApplied)
+    const bool bHit = Damage.RawDamage <= 0.f || Target->ReceiveDamage(Damage).bApplied;
+    if (bHit)
+    {
+        PresentImpact(Target, Context.ActionId);
         Super::ApplyImpact_Implementation(Config, Target, Values, Context);
+    }
 }

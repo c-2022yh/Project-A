@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Templates/SubclassOf.h"
 #include "Engine/DataTable.h"
 #include "UnitTypes.generated.h"
 
@@ -11,6 +12,7 @@ class UAnimInstance;
 class UAnimSequence;
 class UAnimMontage;
 class USoundBase;
+class UNiagaraSystem;
 class UUnitSkillBase;
 
 // 모든 기물의 공통 승급 규칙. 개별 DT 행에 같은 배율을 반복 저장하지 않는다.
@@ -103,6 +105,8 @@ struct PROJECT_A_API FUnitProjectileVisualDefinition
     UPROPERTY(EditAnywhere, BlueprintReadOnly) FVector Scale = FVector::OneVector;
     // 원본 메시의 긴 축/화살촉을 논리적 정면(+X)에 맞추는 상대 회전 보정이다.
     UPROPERTY(EditAnywhere, BlueprintReadOnly) FRotator Rotation = FRotator::ZeroRotator;
+    // 투사체를 따라 생성되는 꼬리 이펙트. 비워두면 꼬리를 표시하지 않는다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UNiagaraSystem> TrailSystem = nullptr;
 };
 
 UENUM(BlueprintType)
@@ -147,6 +151,9 @@ struct PROJECT_A_API FUnitBasicAttackDefinition
     UPROPERTY(EditAnywhere, BlueprintReadOnly) FUnitProjectileOrigin ProjectileOrigin;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="평타가 실제로 적중할 때 대상 위치에서 재생할 효과음. 비워두면 재생하지 않는다."))
     TObjectPtr<USoundBase> ImpactSound = nullptr;
+    // 공유 몽타주의 Unit Swing Sound Notify가 공격한 유닛의 설정을 읽는다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="평타를 휘두를 때 공격자 위치에서 재생할 소리. Unit Swing Sound Notify가 필요하며, 비워두면 Notify의 Default Sound를 사용한다. 둘 다 없으면 무음이다."))
+    TObjectPtr<USoundBase> SwingSound = nullptr;
 };
 
 UENUM(BlueprintType)
@@ -195,6 +202,8 @@ struct PROJECT_A_API FUnitStatModifier
     UPROPERTY(EditAnywhere, BlueprintReadWrite) float CriticalMultiplier = 0.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) bool bStun = false;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) bool bBlockManaGain = false;
+    // 승리의 축복처럼 대상 사망 시 즉시 끝나는 효과만 사용한다. 기존 효과의 수명은 유지한다.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) bool bRemoveOnDeath = false;
 };
 
 USTRUCT(BlueprintType)
@@ -347,4 +356,7 @@ struct PROJECT_A_API FUnitDefinition : public FTableRowBase
     UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="평타의 근접/투사체 판정, 피해식, 타격 시점, 투사체 외형. 액티브/패시브 설정과 별개다.")) FUnitBasicAttackDefinition BasicAttack;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="몸체 메시, 머티리얼, 전체 외형 보정과 양손 무기/소켓 설정.")) FUnitVisualDefinition Visuals;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="공통 AnimBP와 대기/이동/평타/사망/소환 모션. 스킬 몽타주는 스킬 BP에서 설정한다.")) FUnitAnimationDefinition Animations;
+    // 개별 스킬 연출이 명확한 유닛은 공통 반짝임만 끌 수 있다. 기존 행은 켠 상태를 유지한다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(DisplayName="Play Common Skill Cast Effect", ToolTip="액티브 시전 시작에 BP_UnitBase의 공통 SkillCastEffect(노란 반짝임)를 재생한다. 끄더라도 스킬 BP의 개별 이펙트·소리·무기 발광과 피해 판정은 유지한다."))
+    bool bPlayCommonSkillCastEffect = true;
 };

@@ -3,6 +3,7 @@
 #include "GameFramework/Actor.h"
 #include "RosterManager.h"
 #include "ShopTypes.h"
+#include "../Presentation/MergeMaterialVisual.h"
 #include "ShopTransactionManager.generated.h"
 
 class AItemManager;
@@ -74,7 +75,9 @@ private:
     {
         TWeakObjectPtr<ABattleUnitBase> ResultUnit;
         TArray<FVector> MaterialLocations;
+        TArray<FMergeMaterialVisualSnapshot> MaterialVisuals;
         int32 UnspawnedMaterialCount = 0;
+        float IntroSeconds = 0.f;
     };
     TArray<FMergePresentation> PendingMergePresentations;
     void FlushMergePresentations();

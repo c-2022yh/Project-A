@@ -4,6 +4,7 @@
 #include "../Skills/HeroGrowthPassiveSkill.h"
 #include "../BattleUnitBase.h"
 #include "../BoardTile.h"
+#include "../Presentation/SkillPresentationComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Engine/DataTable.h"
@@ -45,10 +46,7 @@ namespace HeroStrikeTests
                 Hero->StartCombat(); Enemy->StartCombat(); Hero->CurrentHP = 100.f;
             }
         }
-        ~FFixture()
-        {
-            World->BeginTearingDown(); GEngine->DestroyWorldContext(World); World->DestroyWorld(false);
-        }
+        ~FFixture() { World->BeginTearingDown(); GEngine->DestroyWorldContext(World); World->DestroyWorld(false); }
         ABattleUnitBase* Spawn(FName Name, const FUnitDefinition& Data, EBattleTeam Team, int32 Q)
         {
             Table->AddRow(Name, Data);
@@ -61,22 +59,25 @@ namespace HeroStrikeTests
             return Unit->PlaceOnTile(Tile) ? Unit : nullptr;
         }
         UHeroStrikeSkill* Skill() const { return Cast<UHeroStrikeSkill>(Hero->GetEquippedSkills()[0]); }
-        bool Arm()
+        bool Begin()
         {
-            Hero->GainMana(50.f);
-            if (!Hero->TryCastSkill()) return false;
+            Hero->CurrentTarget = Enemy; Hero->GainMana(50.f);
+            return Hero->TryCastSkill();
+        }
+        bool Strike()
+        {
+            if (!Begin()) return false;
             const int32 Id = Hero->ActiveActionId;
             const bool bApplied = Hero->CommitSkillEffect(Id);
             Hero->FinishAction(Id);
-            return bApplied && Hero->HasArmedBasicAttack(Skill());
+            return bApplied;
         }
-        bool Hit(ABattleUnitBase* Target = nullptr)
+        bool BasicHit()
         {
-            Hero->CurrentTarget = Target ? Target : Enemy;
+            Hero->CurrentTarget = Enemy;
             if (Hero->ActionState == EUnitActionState::Idle && !Hero->TryBasicAttack()) return false;
             const int32 Id = Hero->ActiveActionId;
-            const bool bApplied = Hero->CommitAttackHit(Id);
-            Hero->FinishAction(Id);
+            const bool bApplied = Hero->CommitAttackHit(Id); Hero->FinishAction(Id);
             return bApplied;
         }
     };
@@ -102,8 +103,7 @@ bool FHeroStrikeEvolutionTest::RunTest(const FString& Parameters)
     F.Hero->ApplyVisuals();
     TestTrue(TEXT("The basic mesh is used before evolution"), F.Hero->Body->GetSkeletalMeshAsset() == ApprenticeMesh);
 
-    TestTrue(TEXT("Arm normal strike"), F.Arm());
-    TestTrue(TEXT("Normal strike hits"), F.Hit());
+    TestTrue(TEXT("Normal direct strike"), F.Strike());
     TestEqual(TEXT("Normal strike uses 200% AD"), F.Enemy->CurrentHP, 920.f);
     FUnitDamageRequest Finisher;
     Finisher.Attacker = F.Hero;
@@ -132,12 +132,12 @@ bool FHeroStrikeEvolutionTest::RunTest(const FString& Parameters)
 
     F.Hero->StartCombat(); F.Enemy->StartCombat();
     F.Hero->CurrentHP = 100.f;
-    TestTrue(TEXT("Arm evolved strike"), F.Arm());
-    TestTrue(TEXT("Evolved strike hits"), F.Hit());
+    TestTrue(TEXT("Evolved direct strike"), F.Strike());
     TestEqual(TEXT("Evolved strike uses 300% AD"), F.Enemy->CurrentHP, 880.f);
     TestEqual(TEXT("Same 20% lifesteal uses evolved health damage"), F.Hero->CurrentHP, 124.f);
     return true;
 }
+
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroStrikeDamageTest, "ProjectA.Unit.HeroStrike.DamageCriticalAndHealing",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -149,25 +149,20 @@ bool FHeroStrikeDamageTest::RunTest(const FString& Parameters)
     {
         FFixture F(Stars, bCritical);
         if (!F.Hero || !F.Enemy) return false;
-        TestTrue(TEXT("Active arms next attack"), F.Arm());
-        TestEqual(TEXT("Mana consumed at cast start"), F.Hero->CurrentMana, 0.f);
-        TestTrue(TEXT("Empowered hit"), F.Hit());
-        const float ExpectedDamage = (Stars == 1 ? 40.f : 72.f) * 2.f * (bCritical ? 1.5f : 1.f);
-        TestTrue(TEXT("Total AD ratio and shared critical multiplier applied exactly once"), FMath::IsNearlyEqual(F.Enemy->CurrentHP, 1000.f - ExpectedDamage));
-        TestTrue(TEXT("Only actual health damage heals"), FMath::IsNearlyEqual(F.Hero->CurrentHP, 100.f + ExpectedDamage * 0.2f));
-        TestFalse(TEXT("Consumed on actual hit"), F.Hero->HasArmedBasicAttack(F.Skill()));
-        TestFalse(TEXT("Class default has no runtime owner"), IsValid(GetDefault<UHeroStrikeSkill>()->OwnerUnit));
+        TestTrue(TEXT("Direct skill lands"), F.Strike());
+        const float Expected = (Stars == 1 ? 40.f : 72.f) * 2.f * (bCritical ? 1.5f : 1.f);
+        TestEqual(TEXT("Direct AD ratio and critical apply once"), F.Enemy->CurrentHP, 1000.f - Expected);
+        TestEqual(TEXT("Actual damage heals"), F.Hero->CurrentHP, 100.f + Expected * 0.2f);
+        TestEqual(TEXT("Skill does not count as a basic attack"), F.Hero->BasicAttackCount, 0);
+        TestEqual(TEXT("Skill hit does not grant basic attack mana"), F.Hero->CurrentMana, 0.f);
+        TestFalse(TEXT("No next-basic enhancement remains"), F.Hero->HasArmedBasicAttack(F.Skill()));
     }
-    // 스킬의 200%는 평타 배율/고정값에 추가로 곱하는 값이 아니다.
     FFixture F(1, false, false, 1000.f, 1.5f, 100.f);
-    TestTrue(TEXT("Armed with a different basic damage formula"), F.Arm());
-    TestTrue(TEXT("First hit"), F.Hit());
-    TestEqual(TEXT("AD 200% is the total empowered raw damage"), F.Enemy->CurrentHP, 920.f);
-    TestEqual(TEXT("First hit heals 16"), F.Hero->CurrentHP, 116.f);
-    F.Hero->Tick(2.f);
-    TestTrue(TEXT("Next ordinary attack"), F.Hit());
-    TestEqual(TEXT("Ordinary basic formula remains unchanged"), F.Enemy->CurrentHP, 760.f);
-    TestEqual(TEXT("Ordinary attack does not lifesteal"), F.Hero->CurrentHP, 116.f);
+    TestTrue(TEXT("Skill ignores basic damage formula"), F.Strike());
+    TestEqual(TEXT("Skill deals AD 200 percent"), F.Enemy->CurrentHP, 920.f);
+    TestTrue(TEXT("Next basic remains ordinary"), F.BasicHit());
+    TestEqual(TEXT("Ordinary basic formula unchanged"), F.Enemy->CurrentHP, 760.f);
+    TestEqual(TEXT("Ordinary basic has no skill lifesteal"), F.Hero->CurrentHP, 116.f);
     return true;
 }
 
@@ -177,71 +172,52 @@ bool FHeroStrikeActualDamageTest::RunTest(const FString& Parameters)
 {
     using namespace HeroStrikeTests;
     {
-        FFixture F;
-        F.Enemy->Definition.BaseStats.Armor = 100.f; F.Enemy->RecalculateStats();
+        FFixture F; F.Enemy->Definition.BaseStats.Armor = 100.f; F.Enemy->RecalculateStats();
         FUnitStatModifier Reduction; Reduction.DamageReduction = 0.5f;
-        F.Enemy->AddModifier(TEXT("Reduction"), Reduction, 20.f);
-        F.Enemy->AddShield(TEXT("Shield"), 10.f, 20.f);
-        TestTrue(TEXT("Arm"), F.Arm()); TestTrue(TEXT("Hit"), F.Hit());
-        TestEqual(TEXT("80 raw -> 40 armor -> 20 reduction -> 10 health damage"), F.Enemy->CurrentHP, 990.f);
-        TestEqual(TEXT("Heal excludes absorbed and mitigated damage"), F.Hero->CurrentHP, 102.f);
+        F.Enemy->AddModifier(TEXT("Reduction"), Reduction, 20.f); F.Enemy->AddShield(TEXT("Shield"), 10.f, 20.f);
+        TestTrue(TEXT("Direct hit against resistance and shield"), F.Strike());
+        TestEqual(TEXT("80 raw becomes 10 health damage"), F.Enemy->CurrentHP, 990.f);
+        TestEqual(TEXT("Healing excludes mitigation and shield"), F.Hero->CurrentHP, 102.f);
     }
     {
-        FFixture F;
-        F.Enemy->AddShield(TEXT("Shield"), 200.f, 20.f);
-        TestTrue(TEXT("Arm against shield"), F.Arm()); TestTrue(TEXT("Hit shield"), F.Hit());
+        FFixture F; F.Enemy->AddShield(TEXT("Shield"), 200.f, 20.f);
+        TestTrue(TEXT("Direct shield hit"), F.Strike());
         TestEqual(TEXT("Shield absorbs all damage"), F.Enemy->CurrentHP, 1000.f);
         TestEqual(TEXT("No healing from shield damage"), F.Hero->CurrentHP, 100.f);
-        TestFalse(TEXT("Shield hit still consumes enhancement"), F.Hero->HasArmedBasicAttack(F.Skill()));
     }
     {
-        FFixture F;
-        F.Enemy->CurrentHP = 5.f;
-        TestTrue(TEXT("Arm killing blow"), F.Arm()); TestTrue(TEXT("Killing blow"), F.Hit());
+        FFixture F; F.Enemy->CurrentHP = 5.f; TestTrue(TEXT("Killing blow"), F.Strike());
         TestTrue(TEXT("Target died"), F.Enemy->bIsDead);
-        TestEqual(TEXT("Only five health damage counts, not 80 raw"), F.Hero->CurrentHP, 101.f);
+        TestEqual(TEXT("Only actual five health damage heals"), F.Hero->CurrentHP, 101.f);
     }
     {
-        FFixture F; F.Hero->CurrentHP = 499.f;
-        TestTrue(TEXT("Arm near full health"), F.Arm()); TestTrue(TEXT("Hit near full health"), F.Hit());
-        TestEqual(TEXT("Healing capped at max health"), F.Hero->CurrentHP, 500.f);
+        FFixture F; F.Hero->CurrentHP = 499.f; TestTrue(TEXT("Near-full healing"), F.Strike());
+        TestEqual(TEXT("Healing capped"), F.Hero->CurrentHP, 500.f);
     }
     return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroStrikeRetentionTest, "ProjectA.Unit.HeroStrike.CancellationAndRecast",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroStrikeCancelTest, "ProjectA.Unit.HeroStrike.CancellationAndDuplicateNotify",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FHeroStrikeRetentionTest::RunTest(const FString& Parameters)
+bool FHeroStrikeCancelTest::RunTest(const FString& Parameters)
 {
     using namespace HeroStrikeTests;
-    FFixture F;
-    TestTrue(TEXT("Arm"), F.Arm());
-    F.Hero->GainMana(50.f);
-    TestFalse(TEXT("No recast while armed"), F.Hero->TryCastSkill());
-    TestEqual(TEXT("Rejected recast preserves mana"), F.Hero->CurrentMana, 50.f);
-    F.Hero->CurrentTarget = F.Enemy;
-    TestTrue(TEXT("Begin basic"), F.Hero->TryBasicAttack());
-    const int32 CancelledId = F.Hero->ActiveActionId;
-    FUnitStatModifier Stun; Stun.bStun = true;
-    F.Hero->AddModifier(TEXT("Stun"), Stun, 2.f);
-    TestFalse(TEXT("Cancelled notify rejected"), F.Hero->CommitAttackHit(CancelledId));
-    TestTrue(TEXT("Stun cancellation retains enhancement"), F.Hero->HasArmedBasicAttack(F.Skill()));
-    F.Hero->Tick(30.f);
-    TestTrue(TEXT("No arbitrary timeout"), F.Hero->HasArmedBasicAttack(F.Skill()));
-    const int32 Id = F.Hero->ActiveActionId;
-    TestTrue(TEXT("Next successful hit"), F.Hero->CommitAttackHit(Id));
-    const float HP = F.Hero->CurrentHP;
-    TestFalse(TEXT("Duplicate notify cannot damage/heal again"), F.Hero->CommitAttackHit(Id));
-    TestEqual(TEXT("No duplicate healing"), F.Hero->CurrentHP, HP);
-    F.Hero->FinishAction(Id);
-    TestTrue(TEXT("Can cast again after consumption"), F.Hero->TryCastSkill());
-    F.Hero->CommitSkillEffect(F.Hero->ActiveActionId); F.Hero->FinishAction(F.Hero->ActiveActionId);
-    F.Hero->Tick(2.f);
-    const int32 MissingTargetId = F.Hero->ActiveActionId;
-    FUnitDamageRequest Lethal; Lethal.Attacker = F.Hero; Lethal.RawDamage = 10000.f;
-    F.Enemy->ReceiveDamage(Lethal);
-    TestFalse(TEXT("Dead target cannot be hit"), F.Hero->CommitAttackHit(MissingTargetId));
-    TestTrue(TEXT("Dead target retains enhancement"), F.Hero->HasArmedBasicAttack(F.Skill()));
+    FFixture F; if (!F.Hero || !F.Enemy) return false;
+    TestTrue(TEXT("Begin strike"), F.Begin()); const int32 Id = F.Hero->ActiveActionId;
+    TestEqual(TEXT("No damage before hit"), F.Enemy->CurrentHP, 1000.f);
+    FUnitStatModifier Stun; Stun.bStun = true; F.Hero->AddModifier(TEXT("Stun"), Stun, 2.f);
+    TestFalse(TEXT("Cancelled skill notify rejected"), F.Hero->CommitSkillEffect(Id));
+    F.Skill()->Execute(F.Enemy, Id);
+    TestEqual(TEXT("No late damage after cancellation"), F.Enemy->CurrentHP, 1000.f);
+    TestFalse(TEXT("Cancellation never arms next basic"), F.Hero->HasArmedBasicAttack(F.Skill()));
+    F.Hero->RemoveEffect(TEXT("Stun"));
+    TestTrue(TEXT("Fresh cast"), F.Begin()); const int32 NewId = F.Hero->ActiveActionId;
+    TestFalse(TEXT("Stale action ID rejected"), F.Hero->CommitSkillEffect(Id));
+    TestTrue(TEXT("New notify lands"), F.Hero->CommitSkillEffect(NewId));
+    TestFalse(TEXT("Duplicate notify rejected"), F.Hero->CommitSkillEffect(NewId));
+    F.Skill()->Execute(F.Enemy, NewId);
+    TestEqual(TEXT("One damage application"), F.Enemy->CurrentHP, 920.f);
+    TestEqual(TEXT("One heal application"), F.Hero->CurrentHP, 116.f);
     return true;
 }
 
@@ -250,67 +226,47 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroStrikeLifecycleTest, "ProjectA.Unit.HeroSt
 bool FHeroStrikeLifecycleTest::RunTest(const FString& Parameters)
 {
     using namespace HeroStrikeTests;
-    FFixture F;
-    TestTrue(TEXT("Arm before death"), F.Arm());
+    FFixture F; TestTrue(TEXT("Begin before death"), F.Begin()); const int32 Id = F.Hero->ActiveActionId;
     FUnitDamageRequest Lethal; Lethal.Attacker = F.Enemy; Lethal.RawDamage = 10000.f;
     F.Hero->ReceiveDamage(Lethal);
-    TestFalse(TEXT("Death removes queued enhancement immediately"), F.Hero->HasArmedBasicAttack(F.Skill()));
+    TestFalse(TEXT("Dead caster cannot finish skill"), F.Hero->CommitSkillEffect(Id));
+    TestEqual(TEXT("No posthumous hit"), F.Enemy->CurrentHP, 1000.f);
     F.Hero->StopCombat(); F.Enemy->StopCombat();
-    TestTrue(TEXT("Hero restored"), F.Hero->ResetForRound());
-    TestTrue(TEXT("Enemy restored"), F.Enemy->ResetForRound());
-    F.Hero->StartCombat(); F.Enemy->StartCombat();
-    TestTrue(TEXT("Arm in next round"), F.Arm());
-    F.Hero->StopCombat(); F.Enemy->StopCombat();
-    TestFalse(TEXT("Round stop clears enhancement"), F.Hero->HasArmedBasicAttack(F.Skill()));
-    F.Hero->ResetForRound(); F.Enemy->ResetForRound();
+    TestTrue(TEXT("Hero resets"), F.Hero->ResetForRound()); TestTrue(TEXT("Enemy resets"), F.Enemy->ResetForRound());
     F.Hero->StartCombat(); F.Enemy->StartCombat(); F.Hero->CurrentHP = 100.f;
-    TestTrue(TEXT("Ordinary hit after reset"), F.Hit());
-    TestEqual(TEXT("No stale damage buff"), F.Enemy->CurrentHP, 960.f);
+    TestTrue(TEXT("Ordinary attack after reset"), F.BasicHit());
+    TestEqual(TEXT("No stale enhancement"), F.Enemy->CurrentHP, 960.f);
     TestEqual(TEXT("No stale lifesteal"), F.Hero->CurrentHP, 100.f);
     return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroStrikeProjectileTest, "ProjectA.Unit.HeroStrike.ProjectileClaimAndMiss",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroStrikeTargetTest, "ProjectA.Unit.HeroStrike.TargetAndMeleeRange",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FHeroStrikeProjectileTest::RunTest(const FString& Parameters)
+bool FHeroStrikeTargetTest::RunTest(const FString& Parameters)
 {
     using namespace HeroStrikeTests;
     {
+        FFixture F; TestTrue(TEXT("Begin before target moves"), F.Begin()); const int32 Id = F.Hero->ActiveActionId;
+        F.Enemy->CurrentTile->HexQ = 3;
+        TestTrue(TEXT("Swing commits but misses moved target"), F.Hero->CommitSkillEffect(Id));
+        TestEqual(TEXT("Target out of melee range takes no damage"), F.Enemy->CurrentHP, 1000.f);
+        TestEqual(TEXT("Miss has no heal"), F.Hero->CurrentHP, 100.f);
+        TestFalse(TEXT("Miss does not enhance another basic"), F.Hero->HasArmedBasicAttack(F.Skill()));
+    }
+    {
+        FFixture F; TestTrue(TEXT("Begin before target death"), F.Begin()); const int32 Id = F.Hero->ActiveActionId;
+        FUnitDamageRequest Kill; Kill.RawDamage = 10000.f; F.Enemy->ReceiveDamage(Kill);
+        TestFalse(TEXT("Dead target cannot receive skill"), F.Hero->CommitSkillEffect(Id));
+        TestEqual(TEXT("No heal for dead target"), F.Hero->CurrentHP, 100.f);
+    }
+    {
         FFixture F(1, false, true, 100.f);
-        TestTrue(TEXT("Arm ranged hit"), F.Arm()); TestTrue(TEXT("Launch first"), F.Hit());
-        TestEqual(TEXT("No healing at launch"), F.Hero->CurrentHP, 100.f);
-        F.Hero->Tick(1.4f);
-        TestTrue(TEXT("Launch ordinary second shot while first is in flight"), F.Hit());
-        FUnitStatModifier Stun; Stun.bStun = true; F.Hero->AddModifier(TEXT("Stun"), Stun, 10.f);
-        F.Hero->Tick(3.6f);
-        TestEqual(TEXT("First shot enhanced"), F.Enemy->CurrentHP, 920.f);
-        TestEqual(TEXT("Arrival heals once"), F.Hero->CurrentHP, 116.f);
-        F.Hero->Tick(1.4f);
-        TestEqual(TEXT("Second shot did not reuse enhancement"), F.Enemy->CurrentHP, 880.f);
-        TestEqual(TEXT("Second shot does not heal"), F.Hero->CurrentHP, 116.f);
-    }
-    {
-        FFixture F(1, false, true);
-        TestTrue(TEXT("Arm"), F.Arm()); TestTrue(TEXT("Launch"), F.Hit());
-        FUnitDamageRequest Kill; Kill.Attacker = F.Hero; Kill.RawDamage = 10000.f;
-        F.Enemy->ReceiveDamage(Kill); F.Hero->Tick(0.1f);
-        TestTrue(TEXT("Lost target releases claim but keeps enhancement"), F.Hero->HasArmedBasicAttack(F.Skill()));
-        FUnitDefinition Target; Target.BaseStats.MaxHealth = 1000.f;
-        ABattleUnitBase* Next = F.Spawn(TEXT("Next"), Target, EBattleTeam::Enemy, 1);
-        if (!TestNotNull(TEXT("New target"), Next)) return false;
-        Next->StartCombat(); F.Hero->Tick(2.f);
-        TestTrue(TEXT("New target receives enhancement"), F.Hit(Next));
-        F.Hero->Tick(0.6f);
-        TestEqual(TEXT("Miss did not consume damage enhancement"), Next->CurrentHP, 920.f);
-        TestEqual(TEXT("Only eventual real hit heals"), F.Hero->CurrentHP, 116.f);
-    }
-    {
-        FFixture F(1, false, true, 0.f);
-        TestTrue(TEXT("Arm invalid launch"), F.Arm()); TestTrue(TEXT("Commit attempts launch"), F.Hit());
-        TestTrue(TEXT("Failed launch retains enhancement"), F.Hero->HasArmedBasicAttack(F.Skill()));
-        F.Hero->Definition.BasicAttack.ProjectileSpeed = 1000.f; F.Hero->Tick(2.f);
-        TestTrue(TEXT("Retry valid launch"), F.Hit()); F.Hero->Tick(0.6f);
-        TestEqual(TEXT("Retry uses retained enhancement"), F.Enemy->CurrentHP, 920.f);
+        TestTrue(TEXT("Direct skill independent of projectile basic"), F.Strike());
+        TestEqual(TEXT("Skill hits immediately at commit, no basic projectile"), F.Enemy->CurrentHP, 920.f);
+        F.Hero->FinishAction(F.Hero->ActiveActionId);
+        F.Enemy->CurrentTile->HexQ = 3; F.Hero->GainMana(50.f);
+        TestFalse(TEXT("Basic projectile range does not extend skill range"), F.Hero->TryCastSkill());
+        TestEqual(TEXT("Invalid cast preserves mana"), F.Hero->CurrentMana, 50.f);
     }
     return true;
 }
@@ -320,29 +276,24 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroStrikeSettingsTest, "ProjectA.Unit.HeroStr
 bool FHeroStrikeSettingsTest::RunTest(const FString& Parameters)
 {
     using namespace HeroStrikeTests;
-    FFixture F;
-    F.Hero->GainMana(50.f);
-    TestTrue(TEXT("Timer cast starts"), F.Hero->TryCastSkill());
-    F.Hero->Tick(0.19f);
-    TestFalse(TEXT("No enhancement before cast time"), F.Hero->HasArmedBasicAttack(F.Skill()));
-    F.Hero->Tick(0.02f);
-    TestTrue(TEXT("Timer grants enhancement without a montage"), F.Hero->HasArmedBasicAttack(F.Skill()));
+    FFixture F; TestTrue(TEXT("Timer cast starts"), F.Begin());
+    F.Hero->Tick(0.19f); TestEqual(TEXT("No early damage"), F.Enemy->CurrentHP, 1000.f);
+    F.Hero->Tick(0.02f); TestEqual(TEXT("Timer directly deals damage"), F.Enemy->CurrentHP, 920.f);
+    TestFalse(TEXT("Timer does not arm basic"), F.Hero->HasArmedBasicAttack(F.Skill()));
     F.Hero->FinishAction(F.Hero->ActiveActionId);
-    // 개별 스킬 인스턴스만 수정하고 공유 BP/CDO 기본값은 유지한다.
-    F.Skill()->HealthDamageHealRatio = 1.f;
-    TestTrue(TEXT("Hit with armed snapshot"), F.Hit());
-    TestEqual(TEXT("Heal ratio was captured at arm time"), F.Hero->CurrentHP, 116.f);
     F.Skill()->AttackDamageRatio = 3.f; F.Skill()->HealthDamageHealRatio = 0.5f;
     F.Skill()->CastSeconds = 0.4f;
-    TestEqual(TEXT("Typed cast property builds common config"), F.Skill()->BuildSettings().CastSeconds, 0.4f);
-    TestTrue(TEXT("Arm edited ratio"), F.Arm());
-    F.Hero->Tick(2.f); TestTrue(TEXT("Hit edited ratio"), F.Hit());
-    TestEqual(TEXT("AD 300% is adjustable independently"), F.Enemy->CurrentHP, 800.f);
-    TestEqual(TEXT("50% lifesteal is adjustable independently"), F.Hero->CurrentHP, 176.f);
-    TestEqual(TEXT("Native defaults not changed by instance tuning"), GetDefault<UHeroStrikeSkill>()->AttackDamageRatio, 2.f);
-    F.Skill()->AttackDamageRatio = 0.f; F.Hero->GainMana(50.f);
-    TestFalse(TEXT("Invalid ratio does not consume mana"), F.Hero->TryCastSkill());
-    TestEqual(TEXT("Mana preserved for invalid config"), F.Hero->CurrentMana, 50.f);
+    TestEqual(TEXT("Cast setting remains editable"), F.Skill()->BuildSettings().CastSeconds, 0.4f);
+    TestTrue(TEXT("Begin tuned strike"), F.Begin());
+    F.Skill()->HealthDamageHealRatio = 1.f;
+    TestTrue(TEXT("Tuned strike commits"), F.Hero->CommitSkillEffect(F.Hero->ActiveActionId));
+    TestEqual(TEXT("Tuned skill deals AD 300 percent"), F.Enemy->CurrentHP, 800.f);
+    TestEqual(TEXT("Heal ratio captured at cast start"), F.Hero->CurrentHP, 176.f);
+    F.Hero->FinishAction(F.Hero->ActiveActionId);
+    TestEqual(TEXT("CDO is unchanged"), GetDefault<UHeroStrikeSkill>()->AttackDamageRatio, 2.f);
+    F.Skill()->AttackDamageRatio = 0.f;
+    TestFalse(TEXT("Invalid ratio rejected before mana consumption"), F.Begin());
+    TestEqual(TEXT("Invalid cast preserves mana"), F.Hero->CurrentMana, 50.f);
     return true;
 }
 #endif

@@ -16,4 +16,6 @@ public:
     virtual ABattleUnitBase* SelectTarget_Implementation() const override;
     virtual void PrepareCast(ABattleUnitBase* Target, int32 ActionId) override;
     virtual void Execute_Implementation(ABattleUnitBase* Target, int32 ActionId) override;
+protected:
+    virtual ABattleUnitBase* ResolveArrivalTarget(ABattleUnitBase* Target) const override;
 };
