@@ -8,14 +8,16 @@ class ABoardTile;
 class ABenchTile;
 class ABoardManager;
 class ABattleUnitBase;
+class UBattleHUDStyle;
+struct FInputKeyEventArgs;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSelectedUnitChangedEvent, ABattleUnitBase*, Unit);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FUnitDragStateChangedEvent, ABattleUnitBase*, Unit,
     bool, bPending, bool, bDragging);
 
 // [협업: 입력/BP/UI] 클릭·선택·드래그의 창구이며, 점유와 배치 정책은 BoardManager에 위임한다.
-// BP 입력 그래프에서 누름 -> BeginUnitDrag, 놓음 -> EndUnitDrag, 취소 -> CancelUnitDrag를 연결한다.
-// 경제·아이템·판매 처리는 이 클래스가 수행하지 않으며, 아래 API는 기물 드래그만 다룬다.
+// Native Battle HUD 사용 시 클릭/드래그 입력도 C++가 처리한다. 해제하면 기존 BP 입력 경로를 사용한다.
+// 판매 드롭은 기존 ShopTransactionManager에 위임하며 가격과 장비 반환을 직접 계산하지 않는다.
 UCLASS()
 class PROJECT_A_API AAutoBattlePlayerController : public APlayerController
 {
@@ -24,6 +26,15 @@ class PROJECT_A_API AAutoBattlePlayerController : public APlayerController
 public:
     AAutoBattlePlayerController();
     virtual void PlayerTick(float DeltaSeconds) override;
+    virtual bool InputKey(const FInputKeyEventArgs& Params) override;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Battle UI") bool bUseNativeBattleHUD = true;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Battle UI") TObjectPtr<UBattleHUDStyle> BattleHUDStyle = nullptr;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Battle UI") TObjectPtr<ABattleUnitBase> InspectedUnit = nullptr;
+    UPROPERTY(BlueprintAssignable, Category="Battle UI") FSelectedUnitChangedEvent OnInspectedUnitChanged;
+    UFUNCTION(BlueprintCallable, Category="Battle UI") bool InspectUnit(ABattleUnitBase* Unit);
+    UFUNCTION(BlueprintCallable, Category="Battle UI") void ClearInspection();
+    UFUNCTION(BlueprintPure, Category="Selection|Drag") ABattleUnitBase* GetDraggedUnit() const;
+    UFUNCTION(BlueprintCallable, Category="Selection|Drag") bool TrySellDraggedUnit();
 
     // [UI 조회] 현재 선택 기물. 해제 시 nullptr이며, C++에서도 직접 대입하지 말고 SelectUnit/ClearSelection을 사용한다.
     // 직접 대입하면 드래그 취소와 OnSelectedUnitChanged 알림을 우회한다.
@@ -82,7 +93,7 @@ public:
     bool BeginUnitDrag(ABattleUnitBase* Unit);
 
     // [BP 입력 연결] 마우스 놓음 시 호출한다. true는 배치/교환 성공이며, 단순 클릭 종료도 false를 반환한다.
-    // 무효한 드롭은 원래 위치로 복귀한다. 이 함수에는 판매 영역 판정이나 판매 요청이 구현되어 있지 않다.
+    // 무효한 드롭은 원래 위치로 복귀한다. Native HUD 판매 영역에 놓으면 기존 판매 API를 호출한다.
     UFUNCTION(BlueprintCallable, Category = "Selection|Drag")
     bool EndUnitDrag();
 

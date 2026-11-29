@@ -1,0 +1,167 @@
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+#include "../UI/BattleDamageMeter.h"
+#include "../UI/BattleHUDWidget.h"
+#include "../UI/BattleHUDStyle.h"
+#include "../UI/BattleUIData.h"
+#include "../BattleUnitBase.h"
+#include "../BoardTile.h"
+#include "../AutoBattlePlayerController.h"
+#include "../Shop/ShopTransactionManager.h"
+#include "../Shop/ShopManager.h"
+#include "../Shop/RosterManager.h"
+#include "../Shop/ItemManager.h"
+#include "../Shop/Tests/TestPlacement.h"
+#include "../Shop/Tests/ShopTestGameMode.h"
+#include "../Skills/UnitSkill.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "Engine/GameInstance.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Slate/WidgetRenderer.h"
+#include "ImageUtils.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "RHI.h"
+#include "Input/HittestGrid.h"
+#include "Widgets/SVirtualWindow.h"
+
+namespace NativeBattleUITests
+{
+    struct FFixture
+    {
+        UWorld* World;
+        UGameInstance* Instance;
+        UDataTable* Table;
+        FFixture()
+        {
+            World=UWorld::CreateWorld(EWorldType::Game,false);
+            auto& Context=GEngine->CreateNewWorldContext(EWorldType::Game);Context.SetCurrentWorld(World);
+            Instance=NewObject<UGameInstance>(GEngine);Context.OwningGameInstance=Instance;World->SetGameInstance(Instance);
+            Table=NewObject<UDataTable>(World);Table->RowStruct=FUnitDefinition::StaticStruct();
+        }
+        ~FFixture(){World->BeginTearingDown();World->EndPlay(EEndPlayReason::EndPlayInEditor);GEngine->DestroyWorldContext(World);World->DestroyWorld(false);}
+        ABattleUnitBase* Unit(FName Id,EBattleTeam Team,int32 Q)
+        {
+            FUnitDefinition Data;Data.DisplayName=FText::FromName(Id);Data.BaseStats.MaxHealth=100;
+            Data.BaseStats.Armor=100;Data.BaseStats.MagicResistance=100;Data.BaseStats.CriticalChance=0;
+            Data.SkillClasses={UKnightShieldSkill::StaticClass()};Table->AddRow(Id,Data);
+            auto* U=World->SpawnActor<ABattleUnitBase>();FDataTableRowHandle Row;Row.DataTable=Table;Row.RowName=Id;FString Error;
+            if(!U->InitializeUnit(Row,Team,1,Error))return nullptr;
+            auto* Tile=World->SpawnActor<ABoardTile>();Tile->HexQ=Q;Tile->TeamType=Team==EBattleTeam::Player?EBoardTileTeam::Player:EBoardTileTeam::Enemy;
+            return U->PlaceOnTile(Tile)?U:nullptr;
+        }
+    };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNativeBattleDamageTest,"ProjectA.UI.DamageActualShieldOverkillAndLifetime",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FNativeBattleDamageTest::RunTest(const FString& Parameters)
+{
+    NativeBattleUITests::FFixture F;
+    auto* A=F.Unit(TEXT("Ally"),EBattleTeam::Player,0);auto* B=F.Unit(TEXT("Enemy"),EBattleTeam::Enemy,1);
+    if(!TestNotNull(TEXT("Attacker"),A)||!TestNotNull(TEXT("Victim"),B))return false;
+    A->StartCombat();B->StartCombat();auto* Meter=F.World->GetSubsystem<UBattleDamageMeter>();
+    B->AddShield(TEXT("Shield"),30,5);
+    FUnitDamageRequest Hit;Hit.Attacker=A;Hit.RawDamage=100;Hit.Type=EUnitDamageType::Physical;
+    const auto Physical=B->ReceiveDamage(Hit);
+    TestEqual(TEXT("Armor mitigation before accounting"),Physical.MitigatedDamage,50.f);
+    TestEqual(TEXT("Shield damage included"),Physical.ShieldDamage,30.f);
+    TestEqual(TEXT("Only remaining amount hits HP"),Physical.HealthDamage,20.f);
+    B->ReceiveDamage(Hit);TestEqual(TEXT("Duplicate request does not double meter"),Meter->GetTotal(),50.f);
+    Hit.DamageId=FGuid::NewGuid();Hit.Type=EUnitDamageType::Magical;Hit.RawDamage=20;B->ReceiveDamage(Hit);
+    Hit.DamageId=FGuid::NewGuid();Hit.Type=EUnitDamageType::TrueDamage;Hit.RawDamage=10000;const auto Killing=B->ReceiveDamage(Hit);
+    TestTrue(TEXT("Final hit kills"),Killing.bKilled);TestEqual(TEXT("Overkill excluded"),Killing.HealthDamage,70.f);
+    auto Rows=Meter->GetEntries();if(!TestEqual(TEXT("One ally row"),Rows.Num(),1))return false;
+    TestEqual(TEXT("Physical segment"),Rows[0].Physical,50.f);TestEqual(TEXT("Magic segment"),Rows[0].Magical,10.f);TestEqual(TEXT("True segment"),Rows[0].TrueDamage,70.f);
+    A->StopCombat();B->StopCombat();TestEqual(TEXT("Result remains after combat stops"),Meter->GetTotal(),130.f);
+    A->Destroy();TestEqual(TEXT("Destroyed source retains snapshot"),Meter->GetEntries()[0].Label.ToString(),FString(TEXT("Ally")));
+    auto* C=F.Unit(TEXT("Next"),EBattleTeam::Player,2);C->StartCombat();
+    TestEqual(TEXT("Next battle clears old damage"),Meter->GetTotal(),0.f);
+    TestEqual(TEXT("Next battle contains new source only"),Meter->GetEntries().Num(),1);C->StopCombat();
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNativeBattleHUDInteractionTest,"ProjectA.UI.NativePanelsTransactionsAndHover",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
+{
+    using namespace NativeBattleUITests;
+    FFixture F;FURL URL;URL.AddOption(TEXT("game=/Script/Project_A.ShopTestGameMode"));F.World->SetGameMode(URL);F.World->InitializeActorsForPlay(URL);
+    auto* Mode=CastChecked<AShopTestGameMode>(F.World->GetAuthGameMode());Mode->Match={EShopPhase::Preparation,1,3};
+    auto* Manager=F.World->SpawnActor<AShopTransactionManager>();Manager->Shop=F.World->SpawnActor<AShopManager>();Manager->Roster=F.World->SpawnActor<ARosterManager>();Manager->Items=F.World->SpawnActor<AItemManager>();
+    auto* Placement=NewObject<UTestPlacement>(Manager->Roster);Manager->Roster->Placement.SetObject(Placement);Manager->Roster->Placement.SetInterface(Placement);
+    auto* Shop=Manager->Shop.Get();Shop->StartingGold=20;Shop->Catalog={{TEXT("Knight"),FText::FromString(TEXT("기사")),1}};
+    Shop->RewardPool={{ERewardKind::Gold,NAME_None,1,1,1},{ERewardKind::Gold,NAME_None,1,1,2},{ERewardKind::Gold,NAME_None,1,1,3},{ERewardKind::Gold,NAME_None,1,1,4}};
+    if(!TestTrue(TEXT("Prepare transaction backend"),Manager->EnterPreparation()))return false;
+    auto* PC=F.World->SpawnActor<AAutoBattlePlayerController>();auto* Player=NewObject<ULocalPlayer>(GEngine);PC->SetPlayer(Player);
+    auto* HUD=CreateWidget<UBattleHUDWidget>(PC);if(!TestNotNull(TEXT("Native widget without BP class"),HUD))return false;
+    HUD->Style=NewObject<UBattleHUDStyle>(HUD);const auto Widget=HUD->TakeWidget();HUD->Layout();
+    TestEqual(TEXT("Five native interactive regions built"),HUD->Panels.Num(),5);
+    FBattleHUDHit Buy;Buy.Action=EBattleHUDAction::Buy;Buy.Index=0;Buy.Revision=Shop->GetShopRevision();HUD->Execute(Buy);
+    TestEqual(TEXT("UI card delegates purchase"),Manager->Roster->GetUnits().Num(),1);
+    HUD->Execute(Buy);TestEqual(TEXT("Stale card cannot repeat purchase"),Manager->Roster->GetUnits().Num(),1);
+    FBattleHUDHit Reroll;Reroll.Action=EBattleHUDAction::Reroll;HUD->Execute(Reroll);TestEqual(TEXT("UI reroll uses existing price"),Shop->GetGold(),17);
+    FBattleHUDHit Lock;Lock.Action=EBattleHUDAction::Lock;HUD->Execute(Lock);TestTrue(TEXT("UI toggles existing lock"),Shop->IsShopLocked());
+    FBattleHUDHit Tip;Tip.Region=EBattleHUDRegion::Info;Tip.Rect=FSlateRect(0,0,60,60);Tip.Key=TEXT("skill");Tip.Title=TEXT("스킬");Tip.Detail=TEXT("설명");
+    HUD->RegionRects[2]=FSlateRect(400,100,740,620);HUD->RegionVisible[2]=true;HUD->AddHit(Tip);HUD->MouseDesign=FVector2D(420,120);HUD->bHasMouse=true;HUD->UpdateHover();
+    TestEqual(TEXT("Hover keeps localized detail"),HUD->TooltipDetail,FString(TEXT("설명")));HUD->Layout();
+    HUD->MouseDesign=FVector2D(HUD->RegionRects[4].Left+5,HUD->RegionRects[4].Top+5);HUD->UpdateHover();
+    TestEqual(TEXT("Reading inside tooltip retains source"),HUD->TooltipDetail,FString(TEXT("설명")));
+    FItemDefinition Item;Item.Bonuses.AttackDamage=20;Item.Description=FText::FromString(TEXT("실제 아이템 설명"));
+    TestTrue(TEXT("Item tooltip includes real bonuses"),BattleUIData::ItemText(Item).Contains(TEXT("+20")));
+    TestTrue(TEXT("Item tooltip includes actual description"),BattleUIData::ItemText(Item).Contains(TEXT("실제 아이템 설명")));
+    auto* Unit=F.Unit(TEXT("Preview"),EBattleTeam::Player,0);PC->InspectedUnit=Unit;
+    HUD->TooltipTitle.Reset();HUD->RootSize=FVector2D(1920,1080);HUD->Layout();
+    // 선택/상점 등 실제 C++ 패널을 렌더러로 그린다. 게임 맵의 최종 배치 검증과는 구분한다.
+    if(!GUsingNullRHI)
+    {
+        Widget->SetCanTick(false); // 실제 마우스가 없는 렌더 fixture의 수동 상태를 유지한다.
+        auto* Renderer=new FWidgetRenderer(false);
+        const FVector2D Size(1920,1080);
+        auto* Target=FWidgetRenderer::CreateTargetFor(Size,TF_Bilinear,false);
+        auto Window=SNew(SVirtualWindow).Size(Size);Window->SetContent(Widget);FHittestGrid Grid;
+        FBattleDamageEntry Example;Example.Label=FText::FromString(TEXT("기사"));Example.Physical=400;Example.Magical=100;Example.TrueDamage=50;HUD->DamageRows={Example};
+        const auto Draw=[&](const TCHAR* Filename)
+        {
+            HUD->Layout();HUD->RegionVisible[1]=true;HUD->Panels[1]->SetVisibility(ESlateVisibility::Visible);
+            Renderer->DrawWindow(Target,Grid,Window,1.f,Size,0.f);
+            TArray<FColor> Pixels;FReadSurfaceDataFlags ReadFlags;ReadFlags.SetLinearToGamma(false);Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels,ReadFlags);
+            TArray64<uint8> PNG;FImageUtils::PNGCompressImageArray(1920,1080,Pixels,PNG);
+            const FString Path=FPaths::ProjectSavedDir()/TEXT("NativeBattleUI")/Filename;
+            TestTrue(TEXT("Native HUD rendered to review image"),FFileHelper::SaveArrayToFile(PNG,*Path));
+            if(Pixels.Num()==1920*1080)TestTrue(TEXT("Panel preserves dark tint in actual renderer"),Pixels[710*1920+32].R<150);
+            int32 WhitePixels=0;for(int32 Y=194;Y<226;++Y)for(int32 X=37;X<110;++X)if(Pixels.IsValidIndex(Y*1920+X)&&Pixels[Y*1920+X].R>190&&Pixels[Y*1920+X].G>190)++WhitePixels;
+            TestTrue(TEXT("Localized title actually renders visible glyphs"),WhitePixels>20);
+        };
+        Draw(TEXT("NativePanels.png"));
+        const auto ShopPath=Grid.GetBubblePath(FVector2D(300,900),0,false);
+        TestTrue(TEXT("Shop receives native Slate pointer events"),ShopPath.ContainsByPredicate([&](const FWidgetAndPointer& W){return W.Widget==HUD->Panels[3]->GetCachedWidget();}));
+        const auto BoardPath=Grid.GetBubblePath(FVector2D(700,300),0,false);
+        TestFalse(TEXT("Empty board is not covered by interactive HUD"),BoardPath.ContainsByPredicate([&](const FWidgetAndPointer& W){for(const auto& Panel:HUD->Panels)if(W.Widget==Panel->GetCachedWidget())return true;return false;}));
+        const auto* ClickHit=HUD->Hits.FindByPredicate([](const auto& Hit){return Hit.Action==EBattleHUDAction::Buy;});
+        if(TestNotNull(TEXT("Rendered shop creates clickable cards"),ClickHit))
+        {
+            const FVector2D At((ClickHit->Rect.Left+ClickHit->Rect.Right)*.5f,(ClickHit->Rect.Top+ClickHit->Rect.Bottom)*.5f);
+            const TSet<FKey> Held={EKeys::LeftMouseButton},Released;
+            const FPointerEvent Down(0,At,At,Held,EKeys::LeftMouseButton,0,FModifierKeysState());HUD->PointerDown(EBattleHUDRegion::Shop,Down);
+            const int32 CountBefore=Manager->Roster->GetUnits().Num();Manager->RequestReroll();Draw(TEXT("NativeRefreshedShop.png"));
+            const FPointerEvent Up(0,At,At,Released,EKeys::LeftMouseButton,0,FModifierKeysState());HUD->PointerUp(EBattleHUDRegion::Shop,Up);
+            TestEqual(TEXT("Repaint between press and release cannot buy replacement offer"),Manager->Roster->GetUnits().Num(),CountBefore);
+        }
+        HUD->TooltipTitle=TEXT("방패 들기");HUD->TooltipDetail=BattleUIData::SkillText(Unit,Unit->GetEquippedSkills()[0]);HUD->MouseDesign=FVector2D(1100,450);Draw(TEXT("NativeSkillTooltip.png"));
+        HUD->TooltipTitle.Reset();PC->bIsUnitDragging=true;Draw(TEXT("NativeSaleBlocked.png"));PC->bIsUnitDragging=false;
+        Mode->Match.Phase=EShopPhase::RewardSelection;Mode->Match.bRoundCleared=true;
+        if(TestTrue(TEXT("Open real reward selection"),Manager->OpenRewards()))
+        {
+            Draw(TEXT("NativeRewards.png"));const int32 Before=Shop->GetGold();
+            const int32 Amount=Shop->GetRewards()[0].GoldAmount;
+            FBattleHUDHit Reward;Reward.Action=EBattleHUDAction::Reward;Reward.Index=0;Reward.Revision=Shop->GetRewardRevision();HUD->Execute(Reward);
+            TestEqual(TEXT("Native reward card grants exactly the configured gold"),Shop->GetGold(),Before+Amount);
+        }
+        BeginCleanup(Renderer);
+    }
+    HUD->RemoveFromParent();
+    return true;
+}
+#endif

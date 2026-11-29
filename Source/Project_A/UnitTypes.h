@@ -12,6 +12,7 @@ class UAnimInstance;
 class UAnimSequence;
 class UAnimMontage;
 class USoundBase;
+class UTexture2D;
 class UNiagaraSystem;
 class UUnitSkillBase;
 
@@ -35,7 +36,7 @@ UENUM(BlueprintType)
 enum class EUnitDamageType : uint8 { Physical, Magical, TrueDamage };
 
 UENUM(BlueprintType)
-enum class EUnitAttackDelivery : uint8 { Melee, Projectile };
+enum class EUnitAttackDelivery : uint8 { Melee, Projectile, Instant };
 
 // 원본과 최종 능력치는 같은 형식을 사용하지만 서로 다른 값으로 보관한다.
 // 사거리는 육각 타일 수다. 마나는 액티브를 가진 기물만 사용한다.
@@ -91,6 +92,10 @@ struct PROJECT_A_API FUnitAnimationDefinition
     UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UAnimMontage> DeathMontage = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UAnimMontage> SpawnMontage = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UAnimMontage> VictoryMontage = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="기절 중 재생할 모션. 비우면 모션만 생략하고 기절 판정/표시는 유지한다."))
+    TObjectPtr<UAnimMontage> StunMontage = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="체크하면 기절 모션을 한 번 재생한 뒤 마지막 자세를 유지한다. 해제하면 기절 동안 반복한다."))
+    bool bHoldStunLastFrame = false;
 };
 
 // 평타와 스킬이 같은 외형 규격을 사용한다. 메시가 비어 있으면 화면에는 표시하지 않는다.
@@ -149,6 +154,9 @@ struct PROJECT_A_API FUnitBasicAttackDefinition
     UPROPERTY(EditAnywhere, BlueprintReadOnly) float ProjectileMaxLifetime = 10.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly) FUnitProjectileVisualDefinition ProjectileVisual;
     UPROPERTY(EditAnywhere, BlueprintReadOnly) FUnitProjectileOrigin ProjectileOrigin;
+    // 즉시 타격의 연결 연출. 일회성 Niagara에서 아래 두 월드 Position 파라미터를 사용한다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(EditCondition="Delivery == EUnitAttackDelivery::Instant", ToolTip="즉시 평타 연결 이펙트. User.BeamStart / User.BeamEnd(Position)를 전달한다. 비우면 피해만 적용한다."))
+    TObjectPtr<UNiagaraSystem> BeamEffect = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="평타가 실제로 적중할 때 대상 위치에서 재생할 효과음. 비워두면 재생하지 않는다."))
     TObjectPtr<USoundBase> ImpactSound = nullptr;
     // 공유 몽타주의 Unit Swing Sound Notify가 공격한 유닛의 설정을 읽는다.
@@ -349,6 +357,7 @@ struct PROJECT_A_API FUnitDefinition : public FTableRowBase
     GENERATED_BODY()
     // 데이터 테이블의 RowName이 유닛 ID다. 별도 ID를 중복 저장하지 않는다.
     UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="화면에 표시할 유닛 이름. 비워두면 기존 RowName을 표시한다.")) FText DisplayName;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="UI") TObjectPtr<UTexture2D> Portrait = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1", ClampMax="5", ToolTip="1~5코스트 분류. 초기화 시 범위를 검사하며 현재 상점 구매 가격은 별도 Offer.Cost를 사용한다.")) int32 Cost = 1;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="1성 원본 능력치. 성급 배율과 영구 성장, 장비, 임시 효과를 적용해 최종 능력치를 계산한다.")) FUnitStats BaseStats;
     // 새 행은 스킬 BP 클래스만 장착한다. 설정과 실행 상태는 스킬 객체가 소유한다.

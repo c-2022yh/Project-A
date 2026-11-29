@@ -72,11 +72,12 @@ bool FUnitSkillCompositionTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Other unit counter isolated"), BSkills[1]->Counter, 0);
     TestEqual(TEXT("Class default counter unchanged"), GetDefault<UHitGrowthPassiveSkill>()->Counter, 0);
     A->GainMana(1000.f);
+    CastChecked<UUnitActiveSkill>(ASkills[0])->bPreventStunInterruption = true;
     TestTrue(TEXT("Active can coexist with passive"), A->TryCastSkill());
     TestEqual(TEXT("Mana consumed at cast start"), A->CurrentMana, 0.f);
     const int32 CastId = A->ActiveActionId;
     FUnitStatModifier Stun; Stun.bStun = true; A->AddModifier(TEXT("Stun"), Stun, 2.f);
-    TestTrue(TEXT("Ordinary cast survives stun"), A->CommitSkillEffect(CastId));
+    TestTrue(TEXT("Protected cast survives stun"), A->CommitSkillEffect(CastId));
     TestEqual(TEXT("Shield applied once"), A->CurrentShield, 30.f);
     TestFalse(TEXT("Duplicate notify rejected"), A->CommitSkillEffect(CastId));
     A->FinishAction(CastId);

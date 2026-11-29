@@ -20,6 +20,7 @@ class UUnitSkillBase;
 class AMergeMaterialVisual;
 class UNiagaraComponent;
 class USkillPresentationComponent;
+class UBillboardComponent;
 enum class ESkillVisualState : uint8;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBattleUnitEvent, ABattleUnitBase*, Unit);
@@ -65,6 +66,11 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UStaticMeshComponent> OffHand;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UCapsuleComponent> SelectionCollision;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UWidgetComponent> StatusWidget;
+    // 공통 BP에서 위치/크기와 Sprite, Niagara Asset을 지정한다. 상태의 수명은 C++가 관리한다.
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<USceneComponent> StatusVisualRoot;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UBillboardComponent> ArmorBreakIcon;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UBillboardComponent> MagicResistBreakIcon;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UNiagaraComponent> StunEffect;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Status Widget") bool bShowStatusWidget = true;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Status Widget") TSoftClassPtr<UUnitStatusWidget> StatusWidgetClass;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Status Widget") float StatusWidgetHeightOffset = 18.f;
@@ -124,7 +130,10 @@ public:
     // 초기화와 배치가 끝난 뒤 호출한다. 재생 실패/미설정은 0, 성공은 재생 시간을 반환한다.
     UFUNCTION(BlueprintCallable, Category="Unit|Visual") float PlaySpawnAnimation();
     // StopCombat 뒤에 호출한다. 재생에 성공하면 몽타주 길이를 반환한다.
-    UFUNCTION(BlueprintCallable, Category="Unit|Visual") float PlayVictoryAnimation();
+    UFUNCTION(BlueprintCallable, Category="Unit|Visual") float PlayVictoryAnimation(float DurationSeconds = 0.f);
+    UFUNCTION(BlueprintPure, Category="Unit|Visual") bool IsVictoryAnimationActive() const { return VictoryPresentationRemaining > 0.f; }
+    UFUNCTION(BlueprintPure, Category="Unit|State") bool HasArmorBreak() const;
+    UFUNCTION(BlueprintPure, Category="Unit|State") bool HasMagicResistBreak() const;
     UFUNCTION(BlueprintCallable, Category="Unit|Stats") void RecalculateStats();
     UFUNCTION(BlueprintCallable, Category="Unit|Stats") bool SetStarLevel(int32 Stars);
     // 합성 거래가 확정된 뒤 결과 유닛에서 한 번 호출한다. 위치는 제거된 재료의 월드 좌표다.
@@ -190,6 +199,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool ArmNextBasicAttack(UUnitSkillBase* SourceSkill, float TotalAttackDamageRatio);
     UFUNCTION(BlueprintPure, Category="Unit|Effects") bool HasArmedBasicAttack(const UUnitSkillBase* SourceSkill) const;
     UFUNCTION(BlueprintPure, Category="Unit|Skills") TArray<UUnitSkillBase*> GetEquippedSkills() const;
+    UFUNCTION(BlueprintPure, Category="Unit|Skills") TArray<float> GetSkillDisplayValues(const UUnitSkillBase* Skill) const;
     UFUNCTION(BlueprintCallable, Category="Unit|Skills") bool CaptureSkillProgress(TArray<FUnitSkillProgress>& States) const;
     UFUNCTION(BlueprintPure, Category="Unit|Skills") bool CanRestoreSkillProgress(const TArray<FUnitSkillProgress>& States) const;
     UFUNCTION(BlueprintCallable, Category="Unit|Skills") bool RestoreSkillProgress(const TArray<FUnitSkillProgress>& States);
@@ -290,6 +300,10 @@ private:
     TSet<int32> UnreachableTargets;
     TMap<FName, float> GrowthThisCombat;
     TWeakObjectPtr<ABattleUnitBase> ActionTarget;
+    UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveStunMontage = nullptr;
+    UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveVictoryMontage = nullptr;
+    float VictoryPresentationRemaining = 0.f;
+    bool bStunEffectRequested = false;
     EUnitPlacement PreparationPlacement = EUnitPlacement::Unplaced;
     FUnitDamageRequest TriggerContext;
     FUnitDamageRequest ActiveAttackDamage;
@@ -359,6 +373,9 @@ private:
     void SetDeathOpacity(float Opacity);
     void ResetDeathVisual();
     void TickDeathVisual(float Delta);
+    void RefreshStatusPresentation();
+    void TickStatusPresentation(float Delta);
+    void StopVictoryPresentation();
     void RefreshShieldTotal();
     void TickEffects(float Delta);
     void TickPeriodicEffects(float Delta);

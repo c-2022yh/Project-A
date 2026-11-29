@@ -111,10 +111,13 @@ bool FDirectionalMeleeSkillTest::RunTest(const FString& Parameters)
 
         Caster->CurrentTarget = FrontUnit;
         Caster->GainMana(80.f);
+        if (bSpear) Caster->GetEquippedSkills()[0]->Presentation.State.Glow.Strength = 1.f;
         if (!TestTrue(TEXT("Adjacent primary target starts cast"), Caster->TryCastSkill())) return false;
+        if (bSpear) TestEqual(TEXT("Spear cast starts one glow state"), Caster->SkillPresentation->GetActiveStateVisualCount(), 1);
         const int32 ActionId = Caster->ActiveActionId;
         Caster->CurrentTarget = LeftUnit;
         TestTrue(TEXT("Cast resolves the original tiles despite retargeting"), Caster->CommitSkillEffect(ActionId));
+        if (bSpear) TestEqual(TEXT("Spear hit attempt clears glow before recovery ends"), Caster->SkillPresentation->GetActiveStateVisualCount(), 0);
         TestFalse(TEXT("Duplicate impact is rejected"), Caster->CommitSkillEffect(ActionId));
         Caster->FinishAction(ActionId);
         TestEqual(TEXT("Primary tile takes primary skill damage without a crit"), FrontUnit->CurrentHP,
@@ -144,6 +147,13 @@ bool FDirectionalMeleeSkillTest::RunTest(const FString& Parameters)
             TestTrue(TEXT("Front tile empties before impact"), FrontUnit->ReceiveDamage(Fatal).bKilled);
             TestTrue(TEXT("Empty front does not cancel back tile impact"), Caster->CommitSkillEffect(Caster->ActiveActionId));
             TestEqual(TEXT("Back enemy takes another thrust"), BackUnit->CurrentHP, 720.f);
+            Caster->FinishAction(Caster->ActiveActionId);
+            Caster->CurrentTarget = LeftUnit;
+            Caster->GainMana(80.f);
+            TestTrue(TEXT("Spear starts cast before combat stop"), Caster->TryCastSkill());
+            TestEqual(TEXT("Spear has a new casting visual"), Caster->SkillPresentation->GetActiveStateVisualCount(), 1);
+            Caster->StopCombat();
+            TestEqual(TEXT("Combat stop clears spear casting glow"), Caster->SkillPresentation->GetActiveStateVisualCount(), 0);
         }
     }
     return true;
@@ -638,8 +648,12 @@ bool FBoardMoveLifecycleTest::RunTest(const FString& Parameters)
     A->RemoveEffect(TEXT("Stun")); A->Tick(0.4f);
     TestTrue(TEXT("Can move again after stun"), A->ActionState == EUnitActionState::Moving);
     FUnitDamageRequest Kill; Kill.Attacker = A; Kill.RawDamage = 100000.f;
+    ABoardTile* DeathStep = F.Reservation(A);
     E->ReceiveDamage(Kill); A->Tick(0.1f);
-    TestTrue(TEXT("Target death cancels pending step"), A->GetActorLocation().Equals(Start) && !F.Reservation(A));
+    TestTrue(TEXT("Target death preserves current step"), F.Reservation(A) == DeathStep);
+    A->Tick(2.f);
+    TestTrue(TEXT("Target death finishes one step then idles"),
+        A->CurrentTile == DeathStep && !F.Reservation(A) && A->ActionState == EUnitActionState::Idle);
     A->StopCombat(); E->StopCombat(); A->ResetForRound(); E->ResetForRound();
     A->StartCombat(); E->StartCombat(); A->Tick(0.01f);
     const int32 MoveId = A->ActiveActionId;
@@ -723,10 +737,14 @@ bool FBoardContinuousApproachTest::RunTest(const FString& Parameters)
     Kill.Attacker = Attacker;
     Kill.RawDamage = 100000.f;
     FirstEnemy->ReceiveDamage(Kill);
+    ABoardTile* StepAfterTargetDeath = F.Reservation(Attacker);
     Attacker->Tick(0.01f);
-    TestTrue(TEXT("Next enemy selected as soon as the previous enemy dies"), Attacker->CurrentTarget == NextEnemy);
-    TestTrue(TEXT("Approach resumes on the retarget tick"),
-        Attacker->ActionState == EUnitActionState::Moving && F.Reservation(Attacker) != nullptr);
+    TestTrue(TEXT("Target death keeps the ongoing step"),
+        Attacker->ActionState == EUnitActionState::Moving && F.Reservation(Attacker) == StepAfterTargetDeath);
+    Attacker->Tick(1.f);
+    TestTrue(TEXT("Next enemy selected after current step completes"), Attacker->CurrentTarget == NextEnemy);
+    TestTrue(TEXT("Approach resumes on the arrival tick"),
+        Attacker->CurrentTile == StepAfterTargetDeath && Attacker->ActionState == EUnitActionState::Moving && F.Reservation(Attacker) != nullptr);
     return true;
 }
 
@@ -788,6 +806,48 @@ bool FBoardTargetFallbackTest::RunTest(const FString& Parameters)
     {
         A->Tick(0.4f);
         TestTrue(TEXT("All blocked targets cause idle bounded retries"), A->ActionState == EUnitActionState::Idle && !F.Reservation(A));
+    }
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStepArrivalRetargetTest, "ProjectA.Board.StepArrivalRetarget",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FStepArrivalRetargetTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    for (bool bOldTargetDies : {false, true})
+    {
+        FFixture F;
+        ABattleUnitBase* A = F.Spawn(EBattleTeam::Player, F.Board->GetTile(0, 0));
+        ABattleUnitBase* Far = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(5, 4));
+        ABattleUnitBase* Near = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(4, 4));
+        if (!A || !Far || !Near) return false;
+        A->SetCombatRoster({A, Far, Near});
+        A->StartCombat(); Far->StartCombat(); A->CurrentTarget = Far;
+        ABoardTile* Source = A->CurrentTile;
+        A->Tick(0.01f);
+        ABoardTile* Destination = F.Reservation(A);
+        if (!TestNotNull(TEXT("First step reserved"), Destination)) return false;
+        A->Tick(0.05f);
+        ABoardTile* NearTile = nullptr;
+        for (ABoardTile* Tile : F.Board->GetNeighbors(Destination))
+            if (Tile->CanPlaceUnit() && ABattleUnitBase::HexDistance(Tile, Source) > 1) { NearTile = Tile; break; }
+        if (!TestNotNull(TEXT("Adjacent destination tile exists"), NearTile)) return false;
+        NearTile->TeamType = EBoardTileTeam::Enemy;
+        if (!TestTrue(TEXT("Known enemy moves next to destination"), Near->PlaceOnTile(NearTile))) return false;
+        Near->StartCombat();
+        if (bOldTargetDies)
+        {
+            FUnitDamageRequest Fatal; Fatal.RawDamage = 10000.f; Fatal.Type = EUnitDamageType::TrueDamage;
+            Far->ReceiveDamage(Fatal);
+        }
+        A->Tick(0.05f);
+        TestTrue(TEXT("Current step remains reserved after target change or death"),
+            A->CurrentTile == Source && F.Reservation(A) == Destination && A->ActionState == EUnitActionState::Moving);
+        A->Tick(2.f);
+        TestTrue(TEXT("Reserved step finishes at its destination"), A->CurrentTile == Destination);
+        TestTrue(TEXT("Arrival selects newly adjacent enemy"), A->CurrentTarget == Near);
+        TestNull(TEXT("No unnecessary side step reserved"), F.Reservation(A));
+        TestTrue(TEXT("Adjacent enemy is attacked immediately"), A->ActionState == EUnitActionState::BasicAttack);
     }
     return true;
 }

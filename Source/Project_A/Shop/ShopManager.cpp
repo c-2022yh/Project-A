@@ -219,8 +219,13 @@ void AShopManager::CommitPurchase(int32 Slot, int32 Cost)
 
 void AShopManager::CreditSale(const FRosterUnit& Unit)
 {
+    AddGold(GetSellValue(Unit));
+}
+
+int32 AShopManager::GetSellValue(const FRosterUnit& Unit) const
+{
     const double Rate = ValidWeight(Unit.Stars == 2 ? TwoStarRefundRate : OneStarRefundRate);
-    AddGold(FMath::FloorToInt(FMath::Min(Unit.BaseCost * Rate, static_cast<double>(MAX_int32))));
+    return FMath::FloorToInt(FMath::Clamp(Unit.BaseCost * Rate, 0.0, static_cast<double>(MAX_int32)));
 }
 
 void AShopManager::CommitPreparation(int32 Round, TArray<FShopOffer>&& NextOffers)

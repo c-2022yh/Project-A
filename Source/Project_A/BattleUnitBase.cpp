@@ -15,9 +15,12 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Sound/SoundBase.h"
 #include "Components/WidgetComponent.h"
+#include "Components/BillboardComponent.h"
 #include "UI/UnitStatusWidget.h"
+#include "UI/BattleDamageMeter.h"
 #include "Presentation/MergeMaterialVisual.h"
 #include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
 #include "Presentation/SkillPresentationComponent.h"
 #include "Misc/ScopeExit.h"
 
@@ -88,6 +91,27 @@ ABattleUnitBase::ABattleUnitBase()
     StatusWidget->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     StatusWidget->SetGenerateOverlapEvents(false);
     StatusWidget->SetVisibility(false);
+    StatusVisualRoot = CreateDefaultSubobject<USceneComponent>(TEXT("StatusVisualRoot"));
+    StatusVisualRoot->SetupAttachment(SceneRoot);
+    StatusVisualRoot->SetRelativeLocation(FVector(0.f, 0.f, 170.f));
+    ArmorBreakIcon = CreateDefaultSubobject<UBillboardComponent>(TEXT("ArmorBreakIcon"));
+    ArmorBreakIcon->SetupAttachment(StatusVisualRoot);
+    ArmorBreakIcon->SetSprite(nullptr);
+    ArmorBreakIcon->SetRelativeLocation(FVector(-40.f, 0.f, 0.f));
+    ArmorBreakIcon->SetRelativeScale3D(FVector(0.15f));
+    ArmorBreakIcon->SetHiddenInGame(true);
+    ArmorBreakIcon->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    MagicResistBreakIcon = CreateDefaultSubobject<UBillboardComponent>(TEXT("MagicResistBreakIcon"));
+    MagicResistBreakIcon->SetupAttachment(StatusVisualRoot);
+    MagicResistBreakIcon->SetSprite(nullptr);
+    MagicResistBreakIcon->SetRelativeLocation(FVector(40.f, 0.f, 0.f));
+    MagicResistBreakIcon->SetRelativeScale3D(FVector(0.15f));
+    MagicResistBreakIcon->SetHiddenInGame(true);
+    MagicResistBreakIcon->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    StunEffect = CreateDefaultSubobject<UNiagaraComponent>(TEXT("StunEffect"));
+    StunEffect->SetupAttachment(StatusVisualRoot);
+    StunEffect->SetRelativeLocation(FVector(0.f, 0.f, 35.f));
+    StunEffect->SetAutoActivate(false);
     StatusWidgetClass = TSoftClassPtr<UUnitStatusWidget>(FSoftObjectPath(TEXT("/Game/BluePrints/Units/UI/WBP_UnitStatus.WBP_UnitStatus_C")));
 }
 
@@ -255,6 +279,7 @@ void ABattleUnitBase::RecalculateStats()
         CurrentMana = UsesMana() ? FinalStats.StartMana : 0.f;
     OnStatsChanged.Broadcast(this); OnHealthChanged.Broadcast(this); OnManaChanged.Broadcast(this);
     if (SkillPresentation) SkillPresentation->RefreshStates();
+    RefreshStatusPresentation();
 }
 
 bool ABattleUnitBase::RefreshAttackSpeed()
@@ -477,17 +502,6 @@ float ABattleUnitBase::PlaySpawnAnimation()
     return 0.f;
 }
 
-float ABattleUnitBase::PlayVictoryAnimation()
-{
-    UAnimMontage* Montage = Definition.Animations.VictoryMontage;
-    if (!IsAlive() || bInCombat || ActionState != EUnitActionState::Idle || !Montage) return 0.f;
-
-    UAnimInstance* Anim = Body->GetAnimInstance();
-    if (!Anim || Anim->Montage_IsActive(Montage)) return 0.f;
-
-    return Anim->Montage_Play(Montage);
-}
-
 bool ABattleUnitBase::IsAlive() const { return bInitialized && !bIsDead && CurrentHP > 0.f; }
 bool ABattleUnitBase::UsesMana() const
 {
@@ -567,11 +581,13 @@ void ABattleUnitBase::SetCombatRoster(const TArray<ABattleUnitBase*>& Units)
 void ABattleUnitBase::StartCombat()
 {
     if (!IsAlive() || Placement != EUnitPlacement::Board || !IsValid(CurrentTile) || bInCombat || bCombatStartedForRound) return;
+    StopVictoryPresentation();
     PrepareSkillsForRound();
     if (IsValid(CurrentTile->OwningBoard)) BoardManager = CurrentTile->OwningBoard;
     // 명시적으로 받은 명단이 없으면 시작 시점의 보드 유닛을 한 번만 수집한다.
     if (CombatRoster.IsEmpty() && IsValid(BoardManager)) SetCombatRoster(BoardManager->GetUnitsOnBoard());
     bCombatStartedForRound = true; bInCombat = true; ++CombatGeneration;
+    GetWorld()->GetSubsystem<UBattleDamageMeter>()->BeginUnit(this);
     PreparationTransform = GetActorTransform(); PreparationTile = CurrentTile; PreparationPlacement = Placement;
     ActiveModifiers.Empty(); Shields.Empty(); AttackEnhancements.Empty(); AppliedDamage.Empty(); DamageContributors.Empty(); GrowthThisCombat.Empty();
     PeriodicEffects.Reset();
@@ -586,6 +602,8 @@ void ABattleUnitBase::StartCombat()
 }
 void ABattleUnitBase::StopCombat()
 {
+    if (GetWorld()) GetWorld()->GetSubsystem<UBattleDamageMeter>()->EndUnit(this);
+    StopVictoryPresentation();
     const bool bWasInCombat = bInCombat;
     bInCombat = false; bCombatStartPending = false; ++CombatGeneration;
     if (SkillPresentation) SkillPresentation->Clear();
@@ -608,6 +626,7 @@ void ABattleUnitBase::StopCombat()
     for (UUnitSkillBase* Instance : SkillInstances) Instance->ResetRuntime();
     BasicAttackCount = BasicHitCount = 0; AttackCooldown = 0.f;
     RefreshShieldTotal(); RecalculateStats();
+    RefreshStatusPresentation();
 }
 bool ABattleUnitBase::ResetForRound()
 {
@@ -694,6 +713,8 @@ void ABattleUnitBase::Die()
 {
     if (bIsDead) return;
     bIsDead = true; CurrentHP = 0.f;
+    StopVictoryPresentation();
+    RefreshStatusPresentation();
     if (SkillPresentation) SkillPresentation->Clear();
     // 외부 사망 콜백이 라운드를 종료하기 전에 관여 기록을 한 번 확정한다.
     NotifyKillParticipants();
@@ -809,13 +830,16 @@ bool ABattleUnitBase::AddModifier(FName EffectId, const FUnitStatModifier& Modif
     RecalculateStats();
     if (IsStunned())
     {
-        if (ActionState == EUnitActionState::Moving || (ActionState == EUnitActionState::BasicAttack && !bActionCommitted)) CancelAction();
+        if (ActionState == EUnitActionState::Moving || ActionState == EUnitActionState::BasicAttack) CancelAction();
         else if (ActionState == EUnitActionState::Casting && SkillInstances.IsValidIndex(ActiveSkillIndex))
         {
             const FUnitSkillDefinition& Skill = SkillInstances[ActiveSkillIndex]->Settings;
-            if (Skill.bInterruptibleByStun) CancelAction(Skill.bRefundManaWhenInterrupted);
+            const UUnitActiveSkill* Active = Cast<UUnitActiveSkill>(SkillInstances[ActiveSkillIndex]);
+            if (Active ? !Active->bPreventStunInterruption : Skill.bInterruptibleByStun)
+                CancelAction(Skill.bRefundManaWhenInterrupted);
         }
     }
+    RefreshStatusPresentation();
     return true;
 }
 bool ABattleUnitBase::RemoveEffect(FName EffectId)
@@ -961,6 +985,8 @@ FUnitDamageResult ABattleUnitBase::ReceiveDamage(const FUnitDamageRequest& Reque
     }
     Shields.RemoveAll([](const FUnitShield& S) { return S.Amount <= 0.f; });
     Result.HealthDamage = FMath::Min(CurrentHP, Damage);
+    // 마지막 처치의 사망/라운드 종료 콜백보다 먼저 실제 흡수·체력 피해를 기록한다.
+    GetWorld()->GetSubsystem<UBattleDamageMeter>()->Record(this, Request, Result);
     CurrentHP = FMath::Max(0.f, CurrentHP - Result.HealthDamage);
     const bool bAttackSpeedChanged = Result.HealthDamage > 0.f && RefreshAttackSpeed();
     Result.bKilled = CurrentHP <= 0.f;
@@ -1260,6 +1286,7 @@ void ABattleUnitBase::Tick(float DeltaSeconds)
     if (DeltaSeconds <= 0.f || !FMath::IsFinite(DeltaSeconds)) return;
     // 마지막 적 사망으로 StopCombat이 호출된 뒤에도 사망 연출은 끝까지 진행한다.
     TickDeathVisual(DeltaSeconds);
+    TickStatusPresentation(DeltaSeconds);
     if (SkillPresentation) SkillPresentation->RefreshStates();
     if (!bInCombat) return;
     TickProjectiles(DeltaSeconds);
@@ -1320,8 +1347,10 @@ void ABattleUnitBase::FindTarget()
     for (int32 Index = 0; Index < CombatRoster.Num(); ++Index)
     {
         ABattleUnitBase* Unit = CombatRoster[Index];
-        if (!IsEnemyAttackTarget(Unit) || UnreachableTargets.Contains(Index)) continue;
+        if (!IsEnemyAttackTarget(Unit)) continue;
         const int32 Distance = HexDistance(CurrentTile, Unit->CurrentTile);
+        // 예전에 길이 막혔어도 현재 사거리 안으로 들어온 적은 즉시 공격 후보로 복귀한다.
+        if (UnreachableTargets.Contains(Index) && Distance > FinalStats.AttackRange) continue;
         int32 Steps = Distance;
         if (bCompareRoutes)
         {
@@ -1357,7 +1386,9 @@ void ABattleUnitBase::Think()
         UnreachableTargets.Empty(); FindTarget();
     }
     else if (Definition.BasicAttack.Delivery == EUnitAttackDelivery::Melee && IsValid(BoardManager)
-        && RetargetTimer <= 0.f && !IsInRange(CurrentTarget, FinalStats.AttackRange))
+        && !IsInRange(CurrentTarget, FinalStats.AttackRange)
+        && (RetargetTimer <= 0.f || CombatRoster.ContainsByPredicate([this](const ABattleUnitBase* Unit)
+            { return IsEnemyAttackTarget(Unit) && IsInRange(Unit, FinalStats.AttackRange); })))
     {
         // 이동 중에는 예약을 유지하고, 도착한 뒤 다음 칸을 정하기 전에 다시 비교한다.
         FindTarget();
@@ -1502,9 +1533,26 @@ bool ABattleUnitBase::CommitAttackHit(int32 ActionId)
     }
     else
     {
+        const bool bInstant = Definition.BasicAttack.Delivery == EUnitAttackDelivery::Instant;
+        const FVector BeamStart = bInstant ? GetBasicProjectileLaunchLocation(
+            GetActorLocation() + FVector(0, 0, GetHealthBarHeight() * 0.5f)) : FVector::ZeroVector;
+        const FVector BeamEnd = bInstant ? Target->GetActorLocation()
+            + FVector(0, 0, Target->GetHealthBarHeight() * 0.5f) : FVector::ZeroVector;
         for (UUnitSkillBase* Skill : SkillInstances) Skill->OnBasicAttackReleased();
         TGuardValue<bool> Guard(bMeleePrimaryResolving, true);
         const FUnitDamageResult Result = Target->ReceiveDamage(Damage);
+        if (bInstant && Result.bApplied && Definition.BasicAttack.BeamEffect)
+        {
+            // 양 끝점을 활성화 전에 설정한다. 피해를 기다리는 비행 투사체는 생성하지 않는다.
+            if (UNiagaraComponent* Beam = UNiagaraFunctionLibrary::SpawnSystemAtLocation(this,
+                Definition.BasicAttack.BeamEffect, BeamStart, FRotator::ZeroRotator,
+                FVector::OneVector, true, false, ENCPoolMethod::None, false))
+            {
+                Beam->SetVariablePosition(TEXT("User.BeamStart"), BeamStart);
+                Beam->SetVariablePosition(TEXT("User.BeamEnd"), BeamEnd);
+                Beam->Activate(true);
+            }
+        }
         if (ActiveActionId == ActionId) bMeleeHitReported = Result.bApplied;
         ReportBasicHit(Target, Damage, Result);
     }
@@ -1604,8 +1652,8 @@ void ABattleUnitBase::TickAction(float Delta)
     if (Id <= 0) return;
     if (ActionState == EUnitActionState::Moving)
     {
-        if (!IsValid(BoardManager) || !BoardManager->IsMoveReservationValid(this, Id, ReservedTile)
-            || !IsEnemyTarget(CurrentTarget)) { CancelAction(); return; }
+        if (!IsValid(BoardManager) || !BoardManager->IsMoveReservationValid(this, Id, ReservedTile))
+            { CancelAction(); return; }
         const FVector Goal = ReservedTile->GetSurfaceLocation() + FVector(0, 0, 1.f);
         FaceLocation(*this, Goal);
         SetActorLocation(FMath::VInterpConstantTo(GetActorLocation(), Goal, Delta, FinalStats.MovementSpeed));
@@ -1614,7 +1662,13 @@ void ABattleUnitBase::TickAction(float Delta)
             if (!BoardManager->CommitReservedMove(this, Id)) { CancelAction(); return; }
             ReleaseMove(true);
             // 도착 알림에서 새 행동을 시작했으면 그 행동을 덮어쓰지 않는다.
-            if (ActiveActionId == Id) { ActiveActionId = 0; ChangeAction(EUnitActionState::Idle); }
+            if (ActiveActionId == Id)
+            {
+                ActiveActionId = 0; ChangeAction(EUnitActionState::Idle);
+                // 예약한 한 칸을 끝낸 뒤 최신 점유 위치로 다시 선정한다. 이동 도중 목표를 바꾸지 않는다.
+                UnreachableTargets.Reset(); RetargetTimer = 0.f;
+                FindTarget();
+            }
         }
         return;
     }
@@ -2716,13 +2770,14 @@ bool FUnitCombatRulesTest::RunTest(const FString& Parameters)
     A->GainMana(90.f);
     TestFalse(TEXT("Skill waits for current basic action"), A->TryCastSkill());
     A->FinishAction(AttackId);
+    CastChecked<UUnitActiveSkill>(A->GetEquippedSkills()[0])->bPreventStunInterruption = true;
     TestTrue(TEXT("Mana skill starts after attack ends"), A->TryCastSkill());
     const int32 CastId = A->ActiveActionId;
     TestEqual(TEXT("Cast consumes mana at start"), A->CurrentMana, 0.f);
     TestEqual(TEXT("Casting blocks mana gain"), A->GainMana(20.f), 0.f);
     FUnitStatModifier Stun; Stun.bStun = true;
     A->AddModifier(TEXT("Stun"), Stun, 2.f);
-    TestTrue(TEXT("Normal cast survives stun"), A->CommitSkillEffect(CastId));
+    TestTrue(TEXT("Protected cast survives stun"), A->CommitSkillEffect(CastId));
     TestFalse(TEXT("Skill notify applies once"), A->CommitSkillEffect(CastId));
     TestEqual(TEXT("Self shield applied"), A->CurrentShield, 200.f);
     A->FinishAction(CastId);
@@ -2800,6 +2855,55 @@ bool FUnitProjectileRulesTest::RunTest(const FString& Parameters)
     FUnitDamageRequest Lethal; Lethal.Attacker = A; Lethal.RawDamage = 10000.f;
     B->ReceiveDamage(Lethal); A->Tick(1.f);
     TestEqual(TEXT("Dead target projectile does not grant basic hit"), A->BasicHitCount, 0);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUnitInstantAttackTest, "ProjectA.Unit.InstantAttack.SingleTargetAndValidation",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FUnitInstantAttackTest::RunTest(const FString& Parameters)
+{
+    using namespace UnitCombatTests;
+    for (int32 Scenario = 0; Scenario < 3; ++Scenario)
+    {
+        FFixture F;
+        FTestUnitData Data = FFixture::UnitData();
+        Data.BasicAttack.Delivery = EUnitAttackDelivery::Instant;
+        // 즉시 판정은 비행 속도와 수명에 의존하지 않는다.
+        Data.BasicAttack.ProjectileSpeed = Data.BasicAttack.ProjectileMaxLifetime = 0.f;
+        ABattleUnitBase* A = F.Spawn(TEXT("Thunder"), Data, EBattleTeam::Player, 0);
+        FTestUnitData Enemy = FFixture::UnitData(); Enemy.TestSkills.Empty();
+        ABattleUnitBase* B = F.Spawn(TEXT("Victim"), Enemy, EBattleTeam::Enemy, 2);
+        ABattleUnitBase* C = F.Spawn(TEXT("Other"), Enemy, EBattleTeam::Enemy, 1);
+        if (!A || !B || !C) return false;
+        A->StartCombat(); B->StartCombat(); C->StartCombat(); A->CurrentTarget = B;
+        TestTrue(TEXT("Instant ranged attack starts"), A->TryBasicAttack());
+        const int32 Id = A->ActiveActionId;
+        if (Scenario == 1) B->CurrentTile->HexQ = 4;
+        if (Scenario == 2)
+        {
+            FUnitDamageRequest Fatal; Fatal.RawDamage = 10000.f; Fatal.Type = EUnitDamageType::TrueDamage;
+            B->ReceiveDamage(Fatal);
+        }
+        if (Scenario != 0)
+        {
+            TestFalse(TEXT("Out of range or dead target cannot take instant hit"), A->CommitAttackHit(Id));
+            TestEqual(TEXT("Invalid hit grants no attacker mana"), A->CurrentMana, 0.f);
+            TestEqual(TEXT("Invalid hit reports no basic hit"), A->BasicHitCount, 0);
+            continue;
+        }
+        B->AddShield(TEXT("TestShield"), 60.f, 10.f);
+        TestTrue(TEXT("Instant hit commits without a projectile asset"), A->CommitAttackHit(Id));
+        TestEqual(TEXT("Shield and health change at notify time"), B->CurrentHP, 960.f);
+        TestEqual(TEXT("Shield is consumed once"), B->CurrentShield, 0.f);
+        TestEqual(TEXT("Mana granted immediately on hit"), A->CurrentMana, 10.f);
+        TestEqual(TEXT("One basic hit reported"), A->BasicHitCount, 1);
+        TestEqual(TEXT("Other target has no chain damage"), C->CurrentHP, 1000.f);
+        TestFalse(TEXT("Duplicate notify rejected"), A->CommitAttackHit(Id));
+        A->FinishAction(Id);
+        FUnitStatModifier Stun; Stun.bStun = true; A->AddModifier(TEXT("Pause"), Stun, 10.f);
+        A->Tick(1.f);
+        TestEqual(TEXT("No delayed projectile hit follows"), B->CurrentHP, 960.f);
+    }
     return true;
 }
 

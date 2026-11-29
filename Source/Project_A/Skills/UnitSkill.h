@@ -13,6 +13,7 @@ class UNiagaraComponent;
 class UStaticMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
+class UTexture2D;
 
 // BP 기본값은 설정, 생성된 객체의 Counter/Cooldown은 유닛별 실행 상태다.
 // 유닛이 마나와 시전을 관리하고 스킬은 대상 선택과 효과 실행을 확장한다.
@@ -23,6 +24,9 @@ class PROJECT_A_API UUnitSkillBase : public UObject
 public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Skill") FUnitSkillDefinition Settings;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Presentation") FUnitSkillPresentation Presentation;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI") FText DisplayName;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI", meta=(MultiLine=true)) FText Description;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI") TObjectPtr<UTexture2D> Icon = nullptr;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Skill|Runtime") TObjectPtr<ABattleUnitBase> OwnerUnit;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Skill|Runtime") int32 Counter = 0;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Skill|Runtime") float Cooldown = 0.f;
@@ -103,6 +107,8 @@ class PROJECT_A_API UUnitActiveSkill : public UUnitSkillBase
     GENERATED_BODY()
 public:
     UUnitActiveSkill();
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Timing", meta=(ToolTip="체크하면 기절 중에도 진행 중인 시전을 유지한다. 기절 표시는 유지하되 시전 모션을 덮어쓰지 않는다. 해제하면 기절로 시전을 취소한다."))
+    bool bPreventStunInterruption = false;
     // 기존 BP는 CastSeconds 방식 그대로 유지한다. 켠 스킬만 선딜/후딜을 별도로 사용한다.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Timing")
     bool bUseSeparateCastTiming = false;

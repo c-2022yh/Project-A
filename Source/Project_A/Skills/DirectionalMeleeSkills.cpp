@@ -114,6 +114,13 @@ TArray<FIntPoint> USpearmanPiercingThrustSkill::GetSecondaryOffsets(FIntPoint Di
     return {FIntPoint(2 * Direction.X, 2 * Direction.Y)};
 }
 
+void USpearmanPiercingThrustSkill::BeginCast(int32 ActionId)
+{
+    Super::BeginCast(ActionId);
+    // 준비 중인 창 발광은 찌르기 타격 시도 또는 시전 취소 때 공통 상태 검사로 정리한다.
+    PresentState(OwnerUnit, Settings.SkillId, ESkillVisualState::CastingUntilImpact, ActionId);
+}
+
 UDarkKnightJudgmentSkill::UDarkKnightJudgmentSkill()
 {
     Settings.SkillId = TEXT("DarkKnightJudgment");

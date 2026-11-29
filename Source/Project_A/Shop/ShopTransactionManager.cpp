@@ -312,6 +312,21 @@ ETransactionResult AShopTransactionManager::RequestBuy(int32 Slot, int32 OfferRe
     return Result;
 }
 
+bool AShopTransactionManager::GetSellQuote(FGuid UnitId, int32& Price) const
+{
+    Price = 0;
+    if (!IsConfigured()) return false;
+    const FShopMatchState Match = GetMatchState();
+    if ((!Match.CanTrade() && !Match.CanManageBoard())
+        || (Match.CanTrade() && Match.Round != Shop->LastPreparedRound)) return false;
+    FRosterUnit Unit;
+    if (!Roster->GetUnit(UnitId, Unit)) return false;
+    const EUnitLocation Location = Roster->GetPosition(UnitId).Location;
+    if (Location == EUnitLocation::None || (Match.Phase == EShopPhase::Combat && Location != EUnitLocation::Bench)) return false;
+    Price = Shop->GetSellValue(Unit);
+    return true;
+}
+
 ETransactionResult AShopTransactionManager::RequestSell(FGuid UnitId)
 {
     if (!CanStartRequest()) return ETransactionResult::Unavailable;

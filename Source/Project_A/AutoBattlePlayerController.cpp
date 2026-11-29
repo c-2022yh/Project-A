@@ -11,6 +11,10 @@
 #include "GameFramework/HUD.h"
 #include "Kismet/GameplayStatics.h"
 #include "Shop/ShopPanel.h"
+#include "Shop/ShopTransactionManager.h"
+#include "UI/BattleHUDSubsystem.h"
+#include "UI/BattleHUDWidget.h"
+#include "InputKeyEventArgs.h"
 
 // Drop callbacks see the final placement before receiving the drag-ended notification.
 struct AAutoBattlePlayerController::FScopedDragNotifications
@@ -42,10 +46,12 @@ AAutoBattlePlayerController::AAutoBattlePlayerController()
 
 void AAutoBattlePlayerController::SelectUnit(ABattleUnitBase* Unit)
 {
+    if (Unit) InspectUnit(Unit);
     const AAutoBattleGameMode* Mode = Cast<AAutoBattleGameMode>(UGameplayStatics::GetGameMode(this));
     if (!Mode || !IsUnitInteractionAllowed(Unit) || !Mode->BattleUnits.Contains(Unit))
     {
-        ClearSelection();
+        CancelUnitDrag(); SetSelectedUnitInternal(nullptr);
+        if (!Unit) ClearInspection();
         return;
     }
     if (SelectedUnit == Unit) return;
@@ -57,9 +63,14 @@ void AAutoBattlePlayerController::SelectUnit(ABattleUnitBase* Unit)
 
 void AAutoBattlePlayerController::ClearSelection()
 {
+    ABattleUnitBase* PreviousInspection = InspectedUnit;
     const uint32 PreviousRevision = SelectionRevision;
     CancelUnitDrag();
-    if (SelectionRevision == PreviousRevision && !IsUnitDragActive()) SetSelectedUnitInternal(nullptr);
+    if (SelectionRevision == PreviousRevision && !IsUnitDragActive())
+    {
+        SetSelectedUnitInternal(nullptr);
+        if (InspectedUnit == PreviousInspection) ClearInspection();
+    }
 }
 
 void AAutoBattlePlayerController::SetSelectedUnitInternal(ABattleUnitBase* Unit)
@@ -126,6 +137,10 @@ bool AAutoBattlePlayerController::BeginUnitDrag(ABattleUnitBase* Unit)
 bool AAutoBattlePlayerController::EndUnitDrag()
 {
     if (!bUnitDragPending) return false;
+    float SaleX, SaleY;
+    if (bIsUnitDragging && GetMousePosition(SaleX, SaleY))
+        if (auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>())
+            if (UI->GetHUD() && UI->GetHUD()->IsOverSaleArea(FVector2D(SaleX, SaleY))) return TrySellDraggedUnit();
     FScopedDragNotifications Notifications(*this);
     ABattleUnitBase* Unit = DraggedUnit.Get();
     const uint32 Session = DragSessionRevision;
@@ -268,6 +283,7 @@ bool AAutoBattlePlayerController::IsPointerOverHUD() const
     float X = 0.0f;
     float Y = 0.0f;
     if (!GetMousePosition(X, Y)) return false;
+    if (const auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>(); UI && UI->IsOverUI(FVector2D(X, Y))) return true;
     if (const UShopPanel* Panel = GetWorld()->GetSubsystem<UShopPanel>(); Panel && Panel->IsOverButton(FVector2D(X, Y))) return true;
     return GetHUD() && GetHUD()->GetHitBoxAtCoordinates(FVector2D(X, Y), true) != nullptr;
 }
@@ -334,7 +350,9 @@ void AAutoBattlePlayerController::PlayerTick(float DeltaSeconds)
         return;
     }
 
-    if (SelectedUnit != nullptr && (!IsValid(SelectedUnit) || !IsUnitInteractionAllowed(SelectedUnit))) ClearSelection();
+    if (InspectedUnit && (!IsValid(InspectedUnit) || InspectedUnit->GetWorld() != GetWorld())) ClearInspection();
+    if (SelectedUnit != nullptr && (!IsValid(SelectedUnit) || !IsUnitInteractionAllowed(SelectedUnit)))
+    { CancelUnitDrag(); SetSelectedUnitInternal(nullptr); }
 
     if (bUnitDragPending)
     {
@@ -381,7 +399,8 @@ void AAutoBattlePlayerController::PlayerTick(float DeltaSeconds)
     HoveredTile = Cast<ABoardTile>(SlotActor);
     HoveredBenchSlot = Cast<ABenchTile>(SlotActor);
 
-    if (IsValid(SelectedUnit) && SelectedUnit->IsAlive())
+    if (IsValid(SelectedUnit) && SelectedUnit->IsAlive()
+        && !(bUseNativeBattleHUD && GetWorld()->GetSubsystem<UBattleHUDSubsystem>()->IsActive()))
         DrawDebugCircle(GetWorld(), SelectedUnit->GetActorLocation(),
             SelectedUnit->GetSelectionRadius() * 1.4f,
             32, FColor::Yellow, false, -1, 0, 8, FVector::ForwardVector, FVector::RightVector, false);

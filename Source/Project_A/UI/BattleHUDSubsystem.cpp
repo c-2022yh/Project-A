@@ -1,0 +1,54 @@
+#include "BattleHUDSubsystem.h"
+#include "BattleHUDWidget.h"
+#include "BattleHUDStyle.h"
+#include "../AutoBattlePlayerController.h"
+#include "../AutoBattleGameMode.h"
+#include "../Shop/ShopTransactionManager.h"
+#include "../Shop/RosterManager.h"
+#include "../Shop/UnitPlacement.h"
+#include "Engine/World.h"
+#include "Engine/LocalPlayer.h"
+#include "EngineUtils.h"
+
+bool UBattleHUDSubsystem::DoesSupportWorldType(EWorldType::Type Type) const
+{ return Type == EWorldType::Game || Type == EWorldType::PIE || Type == EWorldType::GamePreview; }
+TStatId UBattleHUDSubsystem::GetStatId() const { RETURN_QUICK_DECLARE_CYCLE_STAT(UBattleHUDSubsystem, STATGROUP_Tickables); }
+void UBattleHUDSubsystem::Tick(float DeltaTime)
+{
+    if (!GetWorld() || GetWorld()->GetNetMode() == NM_DedicatedServer) return;
+    auto* PC = Cast<AAutoBattlePlayerController>(GetWorld()->GetFirstPlayerController());
+    if (!PC || !PC->IsLocalController() || !PC->GetLocalPlayer() || !PC->bUseNativeBattleHUD)
+    { if (HUD) { HUD->RemoveFromParent(); HUD = nullptr; } return; }
+    if (!Cast<AAutoBattleGameMode>(GetWorld()->GetAuthGameMode())) return;
+    if (HUD && HUD->GetOwningPlayer() != PC) { HUD->RemoveFromParent(); HUD = nullptr; }
+    if (!HUD)
+    {
+        HUD = CreateWidget<UBattleHUDWidget>(PC, UBattleHUDWidget::StaticClass());
+        HUD->Style = PC->BattleHUDStyle ? PC->BattleHUDStyle.Get() : NewObject<UBattleHUDStyle>(HUD);
+        HUD->AddToViewport(20);
+        FInputModeGameAndUI Input;
+        Input.SetHideCursorDuringCapture(false);
+        Input.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+        PC->SetInputMode(Input);
+    }
+}
+void UBattleHUDSubsystem::Deinitialize()
+{ if (HUD) HUD->RemoveFromParent(); HUD = nullptr; Transactions.Reset(); Super::Deinitialize(); }
+bool UBattleHUDSubsystem::IsActive() const { return HUD && HUD->IsInViewport(); }
+bool UBattleHUDSubsystem::IsOverUI(FVector2D Point) const { return IsActive() && HUD->IsOverUI(Point); }
+AShopTransactionManager* UBattleHUDSubsystem::GetTransactions()
+{
+    if (Transactions.IsValid() && Transactions->IsConfigured()) return Transactions.Get();
+    Transactions.Reset();
+    for (TActorIterator<AShopTransactionManager> It(GetWorld()); It; ++It)
+        if (It->IsConfigured()) { Transactions = *It; break; }
+    return Transactions.Get();
+}
+FGuid UBattleHUDSubsystem::FindRosterId(const ABattleUnitBase* Unit)
+{
+    auto* Manager = GetTransactions();
+    if (!Unit || !Manager || !Manager->Roster || !Manager->Roster->Placement.GetObject()) return {};
+    for (const FRosterUnit& Entry : Manager->Roster->GetUnits())
+        if (IUnitPlacement::Execute_GetBattleUnit(Manager->Roster->Placement.GetObject(), Entry.Id) == Unit) return Entry.Id;
+    return {};
+}

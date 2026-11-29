@@ -141,6 +141,8 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Board input places tank"), PlaceOnBoard(Kept, Front), ETransactionResult::Success);
     TestFalse(TEXT("Deployment releases the bench slot"), Roster->GetBench()->GetOccupant(0).IsValid());
     Mode->Match.Phase = EShopPhase::Combat;
+    int32 SellQuote = 0;
+    TestFalse(TEXT("UI quote rejects deployed combat unit"), Transactions->GetSellQuote(Kept, SellQuote));
     TestEqual(TEXT("Cannot sell deployed unit"), Transactions->RequestSell(Kept), ETransactionResult::WrongPhase);
     TestEqual(TEXT("Cannot move deployed unit"), PlaceOnBoard(Kept, Second), ETransactionResult::WrongPhase);
 
@@ -199,6 +201,8 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
 
     Board->bReject = true;
     const int32 GoldBeforeSale = Shop->GetGold();
+    TestTrue(TEXT("UI can quote preparation board sale"), Transactions->GetSellQuote(Kept, SellQuote));
+    TestEqual(TEXT("UI quote uses authoritative refund"), SellQuote, 1);
     TestEqual(TEXT("Rejected sale"), Transactions->RequestSell(Kept), ETransactionResult::ChangeRejected);
     TestEqual(TEXT("Rejected sale keeps gold"), Shop->GetGold(), GoldBeforeSale);
     TestEqual(TEXT("Rejected sale returns no equipment"), Items->GetInventory().Num(), 0);
@@ -212,6 +216,7 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("One item is still on the unit"), EquipmentCount(Kept), 1);
     TestEqual(TEXT("One item is back in inventory"), Items->GetInventory().Num(), 1);
     TestEqual(TEXT("Successful board sale"), Transactions->RequestSell(Kept), ETransactionResult::Success);
+    TestFalse(TEXT("Sold unit can no longer be quoted"), Transactions->GetSellQuote(Kept, SellQuote));
     TestEqual(TEXT("Board sale returns equipment"), Items->GetInventory().Num(), 2);
     TestEqual(TEXT("Board sale frees tile"), Roster->FindOccupant(Front), FGuid());
     TestEqual(TEXT("Successful refund once"), Shop->GetGold(), GoldBeforeSale + 1);

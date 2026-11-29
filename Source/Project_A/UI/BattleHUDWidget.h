@@ -1,0 +1,105 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Blueprint/UserWidget.h"
+#include "BattleDamageMeter.h"
+#include "BattleHUDWidget.generated.h"
+
+class UBattleHUDStyle;
+class UCanvasPanel;
+class UBattleHUDWidget;
+class AShopTransactionManager;
+class ABattleUnitBase;
+struct FUnitDefinition;
+
+enum class EBattleHUDRegion : uint8 { Inventory, Meter, Info, Shop, Tooltip };
+enum class EBattleHUDAction : uint8 { None, Buy, Reroll, Lock, Reward, CloseInfo, Item, Skill, Damage };
+struct FBattleHUDHit
+{
+    EBattleHUDRegion Region = EBattleHUDRegion::Shop;
+    EBattleHUDAction Action = EBattleHUDAction::None;
+    FSlateRect Rect;
+    FString Key;
+    FString Title;
+    FString Detail;
+    UTexture2D* Icon = nullptr;
+    int32 Index = 0;
+    int32 Revision = 0;
+    bool bEnabled = true;
+};
+
+// 작은 패널만 입력을 받는다. 화면 전체를 덮는 투명 위젯이 월드 클릭을 삼키지 않는다.
+UCLASS()
+class PROJECT_A_API UBattleHUDRegionWidget : public UUserWidget
+{
+    GENERATED_BODY()
+public:
+    TWeakObjectPtr<UBattleHUDWidget> Owner;
+    EBattleHUDRegion Region = EBattleHUDRegion::Shop;
+protected:
+    virtual int32 NativePaint(const FPaintArgs&, const FGeometry&, const FSlateRect&, FSlateWindowElementList&, int32, const FWidgetStyle&, bool) const override;
+    virtual FReply NativeOnMouseMove(const FGeometry&, const FPointerEvent&) override;
+    virtual void NativeOnMouseLeave(const FPointerEvent&) override;
+    virtual FReply NativeOnMouseButtonDown(const FGeometry&, const FPointerEvent&) override;
+    virtual FReply NativeOnMouseButtonUp(const FGeometry&, const FPointerEvent&) override;
+    virtual FReply NativeOnMouseWheel(const FGeometry&, const FPointerEvent&) override;
+};
+
+UCLASS()
+class PROJECT_A_API UBattleHUDWidget : public UUserWidget
+{
+    GENERATED_BODY()
+public:
+    UBattleHUDWidget(const FObjectInitializer&);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Battle UI") TObjectPtr<UBattleHUDStyle> Style = nullptr;
+    bool IsOverUI(FVector2D ViewportPoint) const;
+    bool IsOverSaleArea(FVector2D ViewportPoint) const;
+    bool FinishDragOverUI();
+    void SetFeedback(const FString& Message);
+    int32 PaintRegion(EBattleHUDRegion, const FGeometry&, FSlateWindowElementList&, int32 Layer) const;
+    FReply PointerMove(EBattleHUDRegion, const FPointerEvent&);
+    FReply PointerDown(EBattleHUDRegion, const FPointerEvent&);
+    FReply PointerUp(EBattleHUDRegion, const FPointerEvent&);
+    FReply Wheel(EBattleHUDRegion, const FPointerEvent&);
+    void PointerLeave(EBattleHUDRegion);
+    AShopTransactionManager* GetTransactions() const;
+protected:
+    virtual TSharedRef<SWidget> RebuildWidget() override;
+    virtual int32 NativePaint(const FPaintArgs&, const FGeometry&, const FSlateRect&, FSlateWindowElementList&, int32, const FWidgetStyle&, bool) const override;
+    virtual void NativeConstruct() override;
+    virtual void NativeTick(const FGeometry&, float) override;
+private:
+    friend class FNativeBattleHUDInteractionTest;
+    UPROPERTY(Transient) TObjectPtr<UCanvasPanel> Canvas;
+    UPROPERTY(Transient) TArray<TObjectPtr<UBattleHUDRegionWidget>> Panels;
+    UPROPERTY(Transient) TArray<FBattleDamageEntry> DamageRows;
+    mutable TArray<FBattleHUDHit> Hits;
+    TWeakObjectPtr<ABattleUnitBase> LastInspected;
+    FSlateRect RegionRects[5];
+    bool RegionVisible[5] = {};
+    FVector2D RootSize = FVector2D(1920,1080);
+    FVector2D DesignOrigin = FVector2D::ZeroVector;
+    float DesignScale = 1.f;
+    FVector2D MouseDesign = FVector2D::ZeroVector;
+    bool bHasMouse = false;
+    FString HoverKey;
+    FString PressedKey;
+    TOptional<FBattleHUDHit> PressedHit;
+    FString TooltipTitle, TooltipDetail;
+    UPROPERTY(Transient) TObjectPtr<UTexture2D> TooltipIcon = nullptr;
+    FString Feedback;
+    float FeedbackSeconds = 0.f;
+    float RefreshSeconds = 0.f;
+    int32 InventoryPage = 0, MeterScroll = 0;
+    FVector2D ScreenToDesign(FVector2D Point) const;
+    FVector2D AbsoluteToDesign(FVector2D Point) const;
+    void Layout();
+    void UpdateHover();
+    void Execute(const FBattleHUDHit&);
+    void AddHit(FBattleHUDHit Hit) const;
+    const FUnitDefinition* FindDefinition(FName UnitId) const;
+    int32 PaintInventory(const FGeometry&, FSlateWindowElementList&, int32) const;
+    int32 PaintMeter(const FGeometry&, FSlateWindowElementList&, int32) const;
+    int32 PaintInfo(const FGeometry&, FSlateWindowElementList&, int32) const;
+    int32 PaintShop(const FGeometry&, FSlateWindowElementList&, int32) const;
+    int32 PaintTooltip(const FGeometry&, FSlateWindowElementList&, int32) const;
+};

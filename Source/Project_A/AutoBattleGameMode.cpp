@@ -665,7 +665,7 @@ void AAutoBattleGameMode::ManagedResolutionRequested(FGuid Encounter, bool Timed
         {
             ABattleUnitBase* Unit = Record.Unit;
             if (Record.EncounterId == Encounter && Record.Team == EBattleTeam::Player && IsValid(Unit) && Unit->IsAlive())
-                Unit->PlayVictoryAnimation();
+                Unit->PlayVictoryAnimation(RoundClearDisplaySeconds);
         }
     }
     UE_LOG(LogTemp, Display, TEXT("ROUND_CLEAR_PRESENTATION: round=%d duration=%.2f"), CurrentRound, RoundClearDisplaySeconds);

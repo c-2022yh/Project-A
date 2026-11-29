@@ -58,6 +58,7 @@ class PROJECT_A_API USpearmanPiercingThrustSkill : public UDirectionalMeleeSkill
 
 public:
     USpearmanPiercingThrustSkill();
+    virtual void BeginCast(int32 ActionId) override;
 
 protected:
     virtual TArray<FIntPoint> GetSecondaryOffsets(FIntPoint Direction) const override;

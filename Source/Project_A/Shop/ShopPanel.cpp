@@ -15,6 +15,7 @@
 #include "../BattleUnitBase.h"
 #include "../BoardTile.h"
 #include "Engine/Texture2D.h"
+#include "../UI/BattleHUDSubsystem.h"
 
 namespace
 {
@@ -145,6 +146,8 @@ void UShopPanel::AddButton(AHUD& HUD, const FString& Label, const FButton& Butto
 void UShopPanel::Draw(AHUD* HUD, UCanvas* Canvas)
 {
     if (!HUD || !Canvas || HUD->GetWorld() != GetWorld()) return;
+    if (const auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>(); UI && UI->IsActive())
+    { CancelItemDrag(); Buttons.Reset(); return; }
     AShopTransactionManager* Manager = Transactions.Get();
     if (!Manager || !Manager->IsConfigured() || Manager->GetMatchState().Phase == EShopPhase::Inactive)
     {
@@ -413,6 +416,7 @@ bool UShopPanel::IsOverButton(FVector2D ViewportPosition) const
 
 void UShopPanel::HandleInput(const FInputKeyEventArgs& Event)
 {
+    if (const auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>(); UI && UI->IsActive()) return;
     AShopTransactionManager* Manager = Transactions.Get();
     AHUD* HUD = ActiveHUD.Get();
     if (!Manager || !Manager->IsConfigured() || !HUD) return;

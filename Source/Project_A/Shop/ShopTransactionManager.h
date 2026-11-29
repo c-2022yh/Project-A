@@ -44,6 +44,7 @@ public:
 
     UFUNCTION(BlueprintCallable, Category="Transactions")
     ETransactionResult RequestSell(FGuid UnitId);
+    UFUNCTION(BlueprintPure, Category="Transactions") bool GetSellQuote(FGuid UnitId, int32& Price) const;
 
     UFUNCTION(BlueprintCallable, Category="Transactions")
     ETransactionResult RequestReward(int32 Slot, int32 SelectionRevision);

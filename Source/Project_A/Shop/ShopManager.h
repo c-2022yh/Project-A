@@ -70,6 +70,7 @@ public:
 
     UFUNCTION(BlueprintPure, Category="Shop")
     FShopOffer GetOfferDefinition(FName UnitId) const;
+    UFUNCTION(BlueprintPure, Category="Shop") int32 GetSellValue(const FRosterUnit& Unit) const;
 
     // 통합 DT_Rounds의 확률. 항목이 없는 라운드는 기존 ShopOdds를 사용한다.
     UPROPERTY(Transient)

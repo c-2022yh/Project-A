@@ -2,6 +2,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "../AutoBattleGameMode.h"
+#include "../AutoBattlePlayerController.h"
 #include "../BattleUnitBase.h"
 #include "../BenchTile.h"
 #include "../BoardManager.h"
@@ -71,6 +72,12 @@ bool FTeamBoardIntegrationTest::RunTest(const FString& Parameters)
     Board->SetInteractionLocked(TEXT("IntegrationTest"), false);
     TestTrue(TEXT("Save formation"), Board->SavePlayerFormation());
     Mode->StartCombatPhase();
+    auto* Inspector = World->SpawnActor<AAutoBattlePlayerController>();
+    TestTrue(TEXT("Read-only enemy inspection allowed during combat"), Inspector->InspectUnit(Enemy));
+    TestTrue(TEXT("Inspection retains exact enemy"), Inspector->InspectedUnit == Enemy);
+    TestFalse(TEXT("Inspection does not grant enemy placement permission"), Board->CanInteractWithUnit(Enemy));
+    Inspector->ClearSelection();
+    TestTrue(TEXT("Closing selection also closes inspection"), Inspector->InspectedUnit == nullptr);
     TestTrue(TEXT("Deployed unit enters combat"), B->bInCombat);
     TestFalse(TEXT("Bench unit stays out of combat"), A->bInCombat);
     TestFalse(TEXT("Combat prevents deployed recall"), Board->TryMoveUnitToBench(B, First));

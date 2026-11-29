@@ -12,6 +12,10 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Materials/Material.h"
+#include "Components/BillboardComponent.h"
+#include "NiagaraComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 
 namespace SkillPresentationTests
 {
@@ -232,11 +236,118 @@ bool FGuardStoneMaterialTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Guard reapplies after expiry"), Cast());
     Guard->StopCombat();
     TestTrue(TEXT("Combat end restores original material"), Guard->Body->GetMaterial(0) == Original);
+    // 실제 라운드 전환처럼 초기화한 뒤 다음 전투를 시작한다.
+    if (!TestTrue(TEXT("Guard resets for next round"), Guard->ResetForRound())) return false;
+    Guard->Body->SetSkeletalMesh(Mesh);
+    Guard->Body->SetMaterial(0, Original);
     Guard->StartCombat();
+    Guard->GetEquippedSkills()[0]->Presentation.State.BodyMaterial = Stone;
     TestTrue(TEXT("Guard applies in next combat"), Cast());
     FUnitDamageRequest Damage; Damage.RawDamage = 100000.f; Damage.Type = EUnitDamageType::TrueDamage;
     Guard->ReceiveDamage(Damage);
     TestTrue(TEXT("Death restores original material"), Guard->Body->GetMaterial(0) == Original);
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCommonStatusIconsTest, "ProjectA.Unit.StatusPresentation.DebuffLifetime",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCommonStatusIconsTest::RunTest(const FString& Parameters)
+{
+    using namespace SkillPresentationTests;
+    FFixture F;
+    ABattleUnitBase* A = F.Spawn(0, EBattleTeam::Player);
+    ABattleUnitBase* B = F.Spawn(1, EBattleTeam::Enemy, UKnightShieldSkill::StaticClass());
+    if (!A || !B) return false;
+    A->StartCombat(); B->StartCombat();
+    FUnitStatModifier Armor; Armor.ArmorReduction = 0.3f;
+    A->AddModifier(TEXT("Armor1"), Armor, 0.2f);
+    A->AddModifier(TEXT("Armor2"), Armor, 1.f);
+    TestFalse(TEXT("Armor break shows icon"), A->ArmorBreakIcon->bHiddenInGame);
+    A->Tick(0.3f);
+    TestFalse(TEXT("One expiration preserves remaining armor break icon"), A->ArmorBreakIcon->bHiddenInGame);
+    A->RemoveEffect(TEXT("Armor2"));
+    TestTrue(TEXT("Last armor break removal hides icon"), A->ArmorBreakIcon->bHiddenInGame);
+    FUnitStatModifier MR; MR.MagicResistanceReduction = 0.2f;
+    A->AddModifier(TEXT("MR"), MR, 0.2f);
+    A->ApplyPeriodicMagicDamage(TEXT("Curse"), B, 1, 1.f, 1.f, 3, 0.3f, B->GetEquippedSkills()[0]);
+    A->Tick(0.3f);
+    TestFalse(TEXT("Periodic curse preserves MR icon after modifier expiry"), A->MagicResistBreakIcon->bHiddenInGame);
+    A->RemoveEffect(TEXT("Curse"));
+    TestTrue(TEXT("Last curse removal hides MR icon"), A->MagicResistBreakIcon->bHiddenInGame);
+    FUnitStatModifier Stun; Stun.bStun = true;
+    A->AddModifier(TEXT("Stun"), Stun, 0.2f);
+    TestFalse(TEXT("Stun effect is shown while stunned even without montage"), A->StunEffect->bHiddenInGame);
+    A->Tick(0.3f);
+    TestTrue(TEXT("Stun expiry hides effect"), A->StunEffect->bHiddenInGame);
+    A->AddModifier(TEXT("Armor3"), Armor, 5.f); A->AddModifier(TEXT("Stun2"), Stun, 5.f);
+    FUnitDamageRequest Fatal; Fatal.RawDamage = 10000.f; Fatal.Type = EUnitDamageType::TrueDamage;
+    A->ReceiveDamage(Fatal);
+    TestTrue(TEXT("Death hides armor and stun immediately"), A->ArmorBreakIcon->bHiddenInGame && A->StunEffect->bHiddenInGame);
+    B->AddModifier(TEXT("Round"), MR, 5.f); B->StopCombat();
+    TestTrue(TEXT("Round stop hides MR icon"), B->MagicResistBreakIcon->bHiddenInGame);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCastStunCheckboxTest, "ProjectA.Unit.StatusPresentation.CastInterruptionOption",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCastStunCheckboxTest::RunTest(const FString& Parameters)
+{
+    using namespace SkillPresentationTests;
+    for (bool bPrevent : {false, true})
+    {
+        FFixture F; ABattleUnitBase* A = F.Spawn(0, EBattleTeam::Player, UKnightShieldSkill::StaticClass());
+        if (!A) return false;
+        A->StartCombat();
+        UUnitActiveSkill* Skill = CastChecked<UUnitActiveSkill>(A->GetEquippedSkills()[0]);
+        Skill->bPreventStunInterruption = bPrevent;
+        Skill->Settings.bUseAnimNotify = true;
+        A->GainMana(A->FinalStats.MaxMana);
+        TestTrue(TEXT("Cast starts"), A->TryCastSkill());
+        const int32 Id = A->ActiveActionId;
+        FUnitStatModifier Stun; Stun.bStun = true; A->AddModifier(TEXT("Stun"), Stun, 1.f);
+        TestTrue(TEXT("Stun applies regardless of checkbox"), A->IsStunned());
+        TestEqual(TEXT("Checkbox decides whether effect can commit"), A->CommitSkillEffect(Id), bPrevent);
+        if (!bPrevent) TestEqual(TEXT("Cancelled cast grants no shield"), A->CurrentShield, 0.f);
+        else TestTrue(TEXT("Protected cast grants shield during stun"), A->CurrentShield > 0.f);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStunVictoryInstancesTest, "ProjectA.Unit.StatusPresentation.AnimationInstances",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FStunVictoryInstancesTest::RunTest(const FString& Parameters)
+{
+    using namespace SkillPresentationTests;
+    FFixture F; ABattleUnitBase* A = F.Spawn(0, EBattleTeam::Player);
+    if (!A) return false;
+    USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Art/Kaykit/Knight/Knight1.Knight1"));
+    UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr,
+        TEXT("/Game/BluePrints/Units/Animation/Montages/Shared/AM_Unit_Victory.AM_Unit_Victory"));
+    if (!Mesh || !Montage) { AddError(TEXT("Animation fixture assets missing")); return false; }
+    A->Body->SetSkeletalMesh(Mesh); A->Body->SetAnimInstanceClass(UAnimInstance::StaticClass());
+    UAnimInstance* Anim = A->Body->GetAnimInstance();
+    if (!TestNotNull(TEXT("Animation instance exists"), Anim)) return false;
+    const bool bAssetAutoBlend = Montage->bEnableAutoBlendOut;
+    A->Definition.Animations.VictoryMontage = Montage;
+    TestTrue(TEXT("Victory montage starts"), A->PlayVictoryAnimation(4.f) > 0.f);
+    A->Tick(1.1f);
+    TestTrue(TEXT("Victory remains requested after first second"), A->IsVictoryAnimationActive());
+    A->Tick(2.8f);
+    TestTrue(TEXT("Victory continues until result duration"), A->IsVictoryAnimationActive());
+    A->Tick(0.2f);
+    TestFalse(TEXT("Victory stops at result end"), A->IsVictoryAnimationActive());
+    A->Definition.Animations.StunMontage = Montage;
+    A->StartCombat();
+    FUnitStatModifier Stun; Stun.bStun = true; A->AddModifier(TEXT("Stun"), Stun, 5.f);
+    TestTrue(TEXT("Stun montage starts"), Anim->Montage_IsActive(Montage));
+    if (FAnimMontageInstance* Loop = Anim->GetActiveInstanceForMontage(Montage))
+        TestEqual(TEXT("Stun instance loops final section to first"), Loop->GetNextSectionID(Montage->GetNumSections() - 1), 0);
+    A->RemoveEffect(TEXT("Stun"));
+    A->Definition.Animations.bHoldStunLastFrame = true;
+    A->AddModifier(TEXT("HeldStun"), Stun, 5.f);
+    FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Montage);
+    TestTrue(TEXT("Held pose disables blend-out on this instance"), Instance && !Instance->bEnableAutoBlendOut);
+    TestEqual(TEXT("Original montage auto-blend setting remains untouched"), Montage->bEnableAutoBlendOut, bAssetAutoBlend);
+    A->RemoveEffect(TEXT("HeldStun"));
     return true;
 }
 #endif
