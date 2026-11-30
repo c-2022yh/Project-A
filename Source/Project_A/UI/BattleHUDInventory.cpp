@@ -23,11 +23,12 @@ int32 UBattleHUDWidget::PaintInventory(const FGeometry& G,FSlateWindowElementLis
         const FName Id=Ids[Page*Rows+I]; FItemDefinition Item;
         if(!Manager->Items->GetItem(Id,Item))continue;
         const float Y=52+I*84; const FString Key=TEXT("Inventory.")+Id.ToString();
-        P.Icon(Item.Icon?Item.Icon:Style->DefaultItemIcon,PanelRect(12,Y,W-24,72),Item.Label.ToString(),HoverKey==Key?Style->Hover:Style->Outline);
+        P.Icon(Item.Icon?Item.Icon:Style->DefaultItemIcon,PanelRect(12,Y,W-24,72),Item.Label.ToString(),HoverKey==Key||DraggingItem==Id?Style->Hover:Style->Outline);
         P.Text(FString::Printf(TEXT("×%d"),Counts[Id]),W-41,Y+47,16,Style->Accent);
         FBattleHUDHit Hit;Hit.Region=EBattleHUDRegion::Inventory;Hit.Action=EBattleHUDAction::Item;
         Hit.Rect=PanelRect(12,Y,W-24,72);Hit.Key=Key;Hit.Title=Item.Label.IsEmpty()?Id.ToString():Item.Label.ToString();
         Hit.Detail=BattleUIData::ItemText(Item);Hit.Icon=Item.Icon;AddHit(MoveTemp(Hit));
+        Hits.Last().ItemId=Id;
     }
     if(Ids.IsEmpty())P.Text(TEXT("비어있음"),12,65,14,Muted);
     P.Text(FString::Printf(TEXT("%d / %d"),Page+1,Pages),21,H-28,14,Muted);

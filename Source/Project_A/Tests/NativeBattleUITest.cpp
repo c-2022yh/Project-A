@@ -11,6 +11,7 @@
 #include "../Shop/ShopTransactionManager.h"
 #include "../Shop/ShopManager.h"
 #include "../Shop/RosterManager.h"
+#include "../Shop/BenchManager.h"
 #include "../Shop/ItemManager.h"
 #include "../Shop/Tests/TestPlacement.h"
 #include "../Shop/Tests/ShopTestGameMode.h"
@@ -98,6 +99,15 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
     auto* HUD=CreateWidget<UBattleHUDWidget>(PC);if(!TestNotNull(TEXT("Native widget without BP class"),HUD))return false;
     HUD->Style=NewObject<UBattleHUDStyle>(HUD);const auto Widget=HUD->TakeWidget();HUD->Layout();
     TestEqual(TEXT("Five native interactive regions built"),HUD->Panels.Num(),5);
+    for(const FVector2D Size:{FVector2D(1920,1080),FVector2D(1280,760),FVector2D(2560,1080)})
+    {
+        HUD->RootSize=Size;HUD->Layout();const auto& Rect=HUD->RegionRects[3];
+        TestTrue(TEXT("Shop fills actual viewport from left edge"),FMath::IsNearlyZero(HUD->DesignOrigin.X+Rect.Left*HUD->DesignScale,.1));
+        TestTrue(TEXT("Shop fills actual viewport to right edge"),FMath::IsNearlyEqual(HUD->DesignOrigin.X+Rect.Right*HUD->DesignScale,Size.X,.1));
+        TestTrue(TEXT("Shop bottom has no letterbox gap"),FMath::IsNearlyEqual(HUD->DesignOrigin.Y+Rect.Bottom*HUD->DesignScale,Size.Y,.1));
+        TestTrue(TEXT("Inventory ends above shop"),HUD->RegionRects[0].Bottom<Rect.Top);
+    }
+    HUD->RootSize=FVector2D(1920,1080);HUD->Layout();
     FBattleHUDHit Buy;Buy.Action=EBattleHUDAction::Buy;Buy.Index=0;Buy.Revision=Shop->GetShopRevision();HUD->Execute(Buy);
     TestEqual(TEXT("UI card delegates purchase"),Manager->Roster->GetUnits().Num(),1);
     HUD->Execute(Buy);TestEqual(TEXT("Stale card cannot repeat purchase"),Manager->Roster->GetUnits().Num(),1);
@@ -111,7 +121,23 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
     FItemDefinition Item;Item.Bonuses.AttackDamage=20;Item.Description=FText::FromString(TEXT("실제 아이템 설명"));
     TestTrue(TEXT("Item tooltip includes real bonuses"),BattleUIData::ItemText(Item).Contains(TEXT("+20")));
     TestTrue(TEXT("Item tooltip includes actual description"),BattleUIData::ItemText(Item).Contains(TEXT("실제 아이템 설명")));
-    auto* Unit=F.Unit(TEXT("Preview"),EBattleTeam::Player,0);PC->InspectedUnit=Unit;
+    auto* Unit=F.Unit(TEXT("Knight"),EBattleTeam::Player,0);PC->InspectedUnit=Unit;
+    const FRosterUnit Owned=Manager->Roster->GetUnits()[0];
+    FRosterUnitChange Move;Move.Edit=ERosterUnitEdit::Move;Move.Unit=Owned;Move.Destination={EUnitLocation::Board,0,0};
+    TestTrue(TEXT("Deploy item-drop recipient"),Manager->Roster->GetBench()->ApplyChanges({Move},Mode->Match));
+    Placement->BattleUnits.Add(Owned.Id,Unit);
+    Manager->Items->ItemDefinitions=NewObject<UDataTable>(Manager->Items);Manager->Items->ItemDefinitions->RowStruct=FItemDefinition::StaticStruct();
+    Item.Label=FText::FromString(TEXT("강철 검"));Manager->Items->ItemDefinitions->AddRow(TEXT("TestSword"),Item);Manager->Items->KillItemChance=1.f;
+    const auto SupplyItem=[&](){Mode->Match.Phase=EShopPhase::Combat;Manager->GrantKillReward(FGuid::NewGuid());Mode->Match.Phase=EShopPhase::Preparation;};
+    const auto StartDrag=[&](){HUD->bHasMouse=true;HUD->MouseDesign=FVector2D(40,500);const bool Began=HUD->BeginItemDrag(TEXT("TestSword"));HUD->MouseDesign.X+=100;HUD->UpdateItemDrag();return Began;};
+    SupplyItem();TestTrue(TEXT("Item pointer starts pending drag"),StartDrag());
+    TestFalse(TEXT("Empty-ground item drop is rejected"),HUD->ApplyItemDrop(nullptr));
+    TestEqual(TEXT("Rejected drop preserves inventory"),Manager->Items->GetInventory().Num(),1);
+    TestTrue(TEXT("Drag can retry same item"),StartDrag());TestTrue(TEXT("Drop equips via authoritative backend"),HUD->ApplyItemDrop(Unit));
+    TestEqual(TEXT("Successful drag consumes one item"),Manager->Items->GetInventory().Num(),0);
+    TArray<FName> Equipment;Manager->Roster->GetUnitEquipment(Owned.Id,Equipment);TestEqual(TEXT("Dropped item belongs to recipient"),Equipment.Num(),1);
+    SupplyItem();TestTrue(TEXT("Begin drag before phase transition"),StartDrag());Mode->Match.Phase=EShopPhase::Combat;HUD->UpdateItemDrag();
+    TestFalse(TEXT("Combat transition cancels item drag"),HUD->IsItemDragActive());TestEqual(TEXT("Canceled drag keeps inventory"),Manager->Items->GetInventory().Num(),1);Mode->Match.Phase=EShopPhase::Preparation;
     HUD->TooltipTitle.Reset();HUD->RootSize=FVector2D(1920,1080);HUD->Layout();
     // 선택/상점 등 실제 C++ 패널을 렌더러로 그린다. 게임 맵의 최종 배치 검증과는 구분한다.
     if(!GUsingNullRHI)
@@ -131,7 +157,8 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
             const FString Path=FPaths::ProjectSavedDir()/TEXT("NativeBattleUI")/Filename;
             TestTrue(TEXT("Native HUD rendered to review image"),FFileHelper::SaveArrayToFile(PNG,*Path));
             if(Pixels.Num()==1920*1080)TestTrue(TEXT("Panel preserves dark tint in actual renderer"),Pixels[710*1920+32].R<150);
-            int32 WhitePixels=0;for(int32 Y=194;Y<226;++Y)for(int32 X=37;X<110;++X)if(Pixels.IsValidIndex(Y*1920+X)&&Pixels[Y*1920+X].R>190&&Pixels[Y*1920+X].G>190)++WhitePixels;
+            const int32 TitleTop=FMath::RoundToInt(HUD->RegionRects[0].Top)+14;
+            int32 WhitePixels=0;for(int32 Y=TitleTop;Y<TitleTop+32;++Y)for(int32 X=37;X<110;++X)if(Pixels.IsValidIndex(Y*1920+X)&&Pixels[Y*1920+X].R>190&&Pixels[Y*1920+X].G>190)++WhitePixels;
             TestTrue(TEXT("Localized title actually renders visible glyphs"),WhitePixels>20);
         };
         Draw(TEXT("NativePanels.png"));

@@ -69,7 +69,9 @@ int32 UBattleHUDWidget::PaintInfo(const FGeometry& G,FSlateWindowElementList& E,
 int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,int32 L) const
 {
     using namespace BattleHUDDraw;
-    FPainter P{G,E,L,DesignScale,*Style};const float W=Style->ShopSize.X,H=Style->ShopSize.Y;
+    const auto& ShopRect=RegionRects[3];
+    FPainter P{G,E,L,DesignScale,*Style};const float W=ShopRect.Right-ShopRect.Left,H=ShopRect.Bottom-ShopRect.Top;
+    const float CornerRadius=Style->bShopFillScreenWidth?0.f:14.f;
     auto* Manager=GetTransactions();if(!Manager||!Manager->Shop)return L;
     const auto* PC=Cast<AAutoBattlePlayerController>(GetOwningPlayer());
     if(PC&&PC->bIsUnitDragging)
@@ -78,28 +80,37 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
         const FGuid Id=GetWorld()->GetSubsystem<UBattleHUDSubsystem>()->FindRosterId(Unit);
         const bool Allowed=Manager->GetSellQuote(Id,Price);
         const FLinearColor Color=Allowed?Style->Accent:Red;
-        P.Box(PanelRect(0,0,W,H),Style->Background,16,Color);
+        P.Box(PanelRect(0,0,W,H),Style->Background,CornerRadius,Color);
         P.Text(Allowed?TEXT("여기에 놓아 판매"):TEXT("지금은 판매할 수 없습니다"),W*.35f,H*.25f,32,Color);
         if(Allowed)P.Text(FString::Printf(TEXT("판매 가격  %d 골드 · 장착 아이템은 보관함으로 반환"),Price),W*.3f,H*.55f,21);
         else P.Text(TEXT("전투 중에는 대기석의 아군만 판매할 수 있습니다."),W*.3f,H*.55f,19,Muted);
         return P.Layer;
     }
-    P.Box(PanelRect(0,0,W,H),Style->Background,14,Style->Outline);
+    P.Box(PanelRect(0,0,W,H),Style->Background,CornerRadius,Style->Outline);
     auto* Shop=Manager->Shop.Get();const bool Reward=Manager->GetMatchState().Phase==EShopPhase::RewardSelection;
     P.Text(Reward?TEXT("보상 선택 · 하나를 선택하세요"):TEXT("유닛 상점"),22,13,24,Style->Accent);
     P.Text(FString::Printf(TEXT("골드  %d"),Shop->GetGold()),W-175,15,22,Style->Accent);
-    const auto Button=[&](const TCHAR* Label,float X,float Width,EBattleHUDAction Action,const TCHAR* Key)
+    const auto Button=[&](const TCHAR* Label,FVector2D Position,FVector2D Size,EBattleHUDAction Action,const TCHAR* Key)
     {
-        P.Box(PanelRect(X,10,Width,38),HoverKey==Key?Style->Card:Style->Background,6,Style->Outline);P.Text(Label,X+12,18,16);
-        FBattleHUDHit Hit;Hit.Region=EBattleHUDRegion::Shop;Hit.Action=Action;Hit.Key=Key;Hit.Rect=PanelRect(X,10,Width,38);AddHit(MoveTemp(Hit));
+        const auto ButtonRect=PanelRect(Position.X,Position.Y,Size.X,Size.Y);
+        P.Box(ButtonRect,HoverKey==Key?Style->Card:Style->Background,6,Style->Outline);
+        const auto Lines=Wrap(Label,Size.X-20,Font(*Style,16));
+        float Y=Position.Y+FMath::Max(6.f,static_cast<float>((Size.Y-Lines.Num()*22)*.5));
+        for(const auto& Line:Lines){P.Text(Line,Position.X+10,Y,16);Y+=22;}
+        FBattleHUDHit Hit;Hit.Region=EBattleHUDRegion::Shop;Hit.Action=Action;Hit.Key=Key;Hit.Rect=ButtonRect;AddHit(MoveTemp(Hit));
     };
-    if(!Reward){Button(TEXT("새로고침 · 2G"),W-505,170,EBattleHUDAction::Reroll,TEXT("Reroll"));Button(Shop->IsShopLocked()?TEXT("잠금 해제"):TEXT("상점 잠금"),W-320,125,EBattleHUDAction::Lock,TEXT("Lock"));}
+    if(!Reward)
+    {
+        Button(TEXT("새로고침\n2 골드"),Style->ShopRerollPosition,Style->ShopRerollSize,EBattleHUDAction::Reroll,TEXT("Reroll"));
+        Button(Shop->IsShopLocked()?TEXT("잠금 해제"):TEXT("상점 잠금"),Style->ShopLockPosition,Style->ShopLockSize,EBattleHUDAction::Lock,TEXT("Lock"));
+    }
     const auto Offers=Shop->GetOffers();const auto Rewards=Shop->GetRewards();
     const int32 Count=Reward?AShopManager::RewardSlots:AShopManager::ShopSlots;
-    const float CW=(W-44-(Count-1)*12)/Count,CH=H-96;
+    const float CardsLeft=Reward?22.f:FMath::Clamp(Style->ShopCardsLeft,22.f,W*.4f);
+    const float CW=(W-CardsLeft-22-(Count-1)*12)/Count,CH=H-96;
     for(int32 I=0;I<Count;++I)
     {
-        const float X=22+I*(CW+12),Y=58;FString Label,Sub,Detail;UTexture2D* Icon=nullptr;bool Valid=false;
+        const float X=CardsLeft+I*(CW+12),Y=58;FString Label,Sub,Detail;UTexture2D* Icon=nullptr;bool Valid=false;
         if(Reward&&Rewards.IsValidIndex(I))
         {
             const auto& Offer=Rewards[I];Valid=true;

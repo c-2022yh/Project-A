@@ -39,6 +39,8 @@ TSharedRef<SWidget> UBattleHUDWidget::RebuildWidget()
 }
 void UBattleHUDWidget::NativeConstruct()
 { Super::NativeConstruct(); if (!Style) Style = NewObject<UBattleHUDStyle>(this); Layout(); }
+void UBattleHUDWidget::NativeDestruct()
+{ CancelItemDrag(); Super::NativeDestruct(); }
 AShopTransactionManager* UBattleHUDWidget::GetTransactions() const
 { return GetWorld()->GetSubsystem<UBattleHUDSubsystem>()->GetTransactions(); }
 const FUnitDefinition* UBattleHUDWidget::FindDefinition(FName Id) const
@@ -77,7 +79,13 @@ void UBattleHUDWidget::Layout()
     DesignOrigin = (RootSize-Ref*DesignScale)*.5f;
     RegionRects[0] = BattleHUDDraw::PanelRect(Style->InventoryPosition.X,Style->InventoryPosition.Y,Style->InventorySize.X,Style->InventorySize.Y);
     RegionRects[1] = BattleHUDDraw::PanelRect(Ref.X-Style->MeterMargin.X-Style->MeterSize.X,Style->MeterMargin.Y,Style->MeterSize.X,Style->MeterSize.Y);
-    RegionRects[3] = BattleHUDDraw::PanelRect((Ref.X-Style->ShopSize.X)*.5f,Ref.Y-Style->ShopBottomMargin-Style->ShopSize.Y,Style->ShopSize.X,Style->ShopSize.Y);
+    // 상점은 16:9 기준 영역의 여백까지 포함한 실제 뷰포트 하단에 고정한다.
+    const FVector2D ViewMin=-DesignOrigin/DesignScale;
+    const FVector2D ViewSize=RootSize/DesignScale;
+    const float SideMargin=FMath::Clamp(Style->ShopSideMargin,0.f,static_cast<float>(ViewSize.X*.4));
+    const float ShopWidth=Style->bShopFillScreenWidth?ViewSize.X-SideMargin*2:Style->ShopSize.X;
+    const float ShopX=Style->bShopFillScreenWidth?ViewMin.X+SideMargin:(Ref.X-ShopWidth)*.5f;
+    RegionRects[3] = BattleHUDDraw::PanelRect(ShopX,ViewMin.Y+ViewSize.Y-Style->ShopBottomMargin-Style->ShopSize.Y,ShopWidth,Style->ShopSize.Y);
     auto* PC = Cast<AAutoBattlePlayerController>(GetOwningPlayer());
     auto* Mode = GetWorld()->GetAuthGameMode<AAutoBattleGameMode>();
     auto* Manager = GetTransactions();
@@ -138,8 +146,15 @@ void UBattleHUDWidget::NativeTick(const FGeometry& G,float Delta)
         }
         else DamageRows=MoveTemp(New);
     }
-    float X=0.f,Y=0.f; bHasMouse=GetOwningPlayer() && GetOwningPlayer()->GetMousePosition(X,Y);
-    if (bHasMouse) MouseDesign=ScreenToDesign(FVector2D(X,Y));
+    // UI가 마우스를 캡처하면 GameViewport의 마지막 마우스 위치는 갱신되지 않을 수 있다.
+    bHasMouse=GetOwningPlayer() && FSlateApplication::IsInitialized();
+    if(bHasMouse)
+    {
+        const FVector2D Local=G.AbsoluteToLocal(FSlateApplication::Get().GetCursorPos());
+        bHasMouse=Local.X>=0 && Local.Y>=0 && Local.X<RootSize.X && Local.Y<RootSize.Y;
+        MouseDesign=(Local-DesignOrigin)/DesignScale;
+    }
+    UpdateItemDrag();
     UpdateHover(); Layout(); InvalidateLayoutAndVolatility();
     for (const auto& Panel:Panels) Panel->InvalidateLayoutAndVolatility();
 }
@@ -149,6 +164,7 @@ void UBattleHUDWidget::AddHit(FBattleHUDHit Hit) const
 }
 void UBattleHUDWidget::UpdateHover()
 {
+    if(IsItemDragActive()){HoverKey.Reset();TooltipTitle.Reset();TooltipDetail.Reset();TooltipIcon=nullptr;return;}
     // 툴팁 안으로 이동해 읽는 동안에는 원래 항목의 설명을 유지한다.
     if (bHasMouse && RegionVisible[4] && RegionRects[4].ContainsPoint(MouseDesign)) return;
     HoverKey.Reset(); TooltipTitle.Reset(); TooltipDetail.Reset(); TooltipIcon=nullptr;
@@ -171,7 +187,7 @@ bool UBattleHUDWidget::FinishDragOverUI()
     PC->CancelUnitDrag(); return false;
 }
 FReply UBattleHUDWidget::PointerMove(EBattleHUDRegion Region,const FPointerEvent& E)
-{ MouseDesign=AbsoluteToDesign(E.GetScreenSpacePosition()); bHasMouse=true; UpdateHover(); return FReply::Handled(); }
+{ MouseDesign=AbsoluteToDesign(E.GetScreenSpacePosition()); bHasMouse=true; UpdateItemDrag(); UpdateHover(); return FReply::Handled(); }
 void UBattleHUDWidget::PointerLeave(EBattleHUDRegion Region)
 { /* 다음 Tick에서 전체 화면 좌표로 호버를 갱신한다. */ }
 FReply UBattleHUDWidget::PointerDown(EBattleHUDRegion Region,const FPointerEvent& E)
@@ -179,11 +195,18 @@ FReply UBattleHUDWidget::PointerDown(EBattleHUDRegion Region,const FPointerEvent
     if (E.GetEffectingButton()!=EKeys::LeftMouseButton) return FReply::Unhandled();
     MouseDesign=AbsoluteToDesign(E.GetScreenSpacePosition()); PressedKey.Reset(); PressedHit.Reset();
     for (int32 I=Hits.Num()-1;I>=0;--I) if (Hits[I].Region==Region && Hits[I].Rect.ContainsPoint(MouseDesign)) { PressedKey=Hits[I].Key; PressedHit=Hits[I]; break; }
+    if(Region==EBattleHUDRegion::Inventory && PressedHit.IsSet() && !PressedHit->ItemId.IsNone() && BeginItemDrag(PressedHit->ItemId))
+        return FReply::Handled().CaptureMouse(Panels[0]->TakeWidget());
     return FReply::Handled();
 }
 FReply UBattleHUDWidget::PointerUp(EBattleHUDRegion Region,const FPointerEvent& E)
 {
     if (E.GetEffectingButton()!=EKeys::LeftMouseButton) return FReply::Unhandled();
+    if(IsItemDragActive())
+    {
+        MouseDesign=AbsoluteToDesign(E.GetScreenSpacePosition());UpdateItemDrag();FinishItemDrag();
+        PressedKey.Reset();PressedHit.Reset();return FReply::Handled().ReleaseMouseCapture();
+    }
     if (auto* PC=Cast<AAutoBattlePlayerController>(GetOwningPlayer()); PC && PC->IsUnitDragActive())
     { FinishDragOverUI(); PressedKey.Reset(); PressedHit.Reset(); return FReply::Handled(); }
     MouseDesign=AbsoluteToDesign(E.GetScreenSpacePosition());
@@ -247,6 +270,16 @@ int32 UBattleHUDWidget::PaintRegion(EBattleHUDRegion R,const FGeometry& G,FSlate
 }
 int32 UBattleHUDWidget::NativePaint(const FPaintArgs& A,const FGeometry& G,const FSlateRect& C,FSlateWindowElementList& E,int32 Layer,const FWidgetStyle& W,bool Enabled) const
 {
+    if(IsItemDragActive() && bItemDragMoved && Style)
+    {
+        auto* Manager=GetTransactions();FItemDefinition Item;
+        if(Manager && Manager->Items && Manager->Items->GetItem(DraggingItem,Item))
+        {
+            BattleHUDDraw::FPainter P{G,E,Layer,DesignScale,*Style};const FVector2D At=MouseDesign+DesignOrigin/DesignScale;
+            P.Icon(Item.Icon?Item.Icon:Style->DefaultItemIcon,BattleHUDDraw::PanelRect(At.X+14,At.Y+14,64,64),Item.Label.ToString(),Style->Hover);
+            Layer=P.Layer;
+        }
+    }
     const auto* PC=Cast<AAutoBattlePlayerController>(GetOwningPlayer());
     const ABattleUnitBase* Unit=PC ? PC->InspectedUnit.Get():nullptr;
     if (IsValid(Unit) && Unit->IsAlive() && !PC->bIsUnitDragging)
@@ -271,3 +304,5 @@ void UBattleHUDRegionWidget::NativeOnMouseLeave(const FPointerEvent& E) { Super:
 FReply UBattleHUDRegionWidget::NativeOnMouseButtonDown(const FGeometry& G,const FPointerEvent& E) { return Owner.IsValid()?Owner->PointerDown(Region,E):FReply::Unhandled(); }
 FReply UBattleHUDRegionWidget::NativeOnMouseButtonUp(const FGeometry& G,const FPointerEvent& E) { return Owner.IsValid()?Owner->PointerUp(Region,E):FReply::Unhandled(); }
 FReply UBattleHUDRegionWidget::NativeOnMouseWheel(const FGeometry& G,const FPointerEvent& E) { return Owner.IsValid()?Owner->Wheel(Region,E):FReply::Unhandled(); }
+void UBattleHUDRegionWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& E)
+{ Super::NativeOnMouseCaptureLost(E);if(Owner.IsValid())Owner->CancelItemDrag(); }

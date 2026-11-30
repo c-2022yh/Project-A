@@ -13,12 +13,20 @@ class PROJECT_A_API UBattleHUDStyle : public UDataAsset
     GENERATED_BODY()
 public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D ReferenceSize = FVector2D(1920, 1080);
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InventoryPosition = FVector2D(24, 180);
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InventorySize = FVector2D(100, 580);
+    // 기존 WBP_BattleHUD의 왼쪽 위 준비 시간/전투 시작 버튼 아래에 둔다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InventoryPosition = FVector2D(24, 440);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InventorySize = FVector2D(100, 340);
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D MeterSize = FVector2D(350, 530);
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D MeterMargin = FVector2D(24, 90);
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D ShopSize = FVector2D(1450, 240);
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") float ShopBottomMargin = 20.f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop", meta=(ToolTip="켜면 상점이 실제 화면 좌우를 채운다. 해제하면 Shop Size X를 사용한다.")) bool bShopFillScreenWidth = true;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop", meta=(ClampMin="0", ToolTip="화면 전체 너비 모드에서 상점 좌우 여백.")) float ShopSideMargin = 0.f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop", meta=(ToolTip="상점 크기. 전체 너비 모드에서는 Y(높이)만 사용한다.")) FVector2D ShopSize = FVector2D(1920, 240);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop", meta=(ClampMin="0", ToolTip="실제 화면 아래쪽과의 간격. 0이면 하단에 붙는다.")) float ShopBottomMargin = 0.f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop", meta=(ToolTip="상점 왼쪽 위를 기준으로 한 리롤 버튼 위치.")) FVector2D ShopRerollPosition = FVector2D(16, 58);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop") FVector2D ShopRerollSize = FVector2D(172, 64);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop") FVector2D ShopLockPosition = FVector2D(16, 134);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop") FVector2D ShopLockSize = FVector2D(172, 48);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop", meta=(ClampMin="0", ToolTip="유닛 카드가 시작되는 X 위치. 왼쪽 버튼 자리만큼 확보한다. 보상 카드는 전체 너비를 쓴다.")) float ShopCardsLeft = 204.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InfoSize = FVector2D(340, 520);
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") float TooltipWidth = 350.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Style") FSlateFontInfo Font;

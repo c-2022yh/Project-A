@@ -13,7 +13,7 @@
 - 유닛을 실제로 드래그하면 상점 전체가 판매 영역으로 바뀐다. 놓으면 확인창 없이 기존 거래 API로 판매한다. 준비/보상 선택에는 허용된 아군, 전투 중에는 대기석 아군만 가능하다. 가격과 장비 반환은 기존 ShopTransactionManager가 관리한다. 실패하면 기존 위치를 복구한다.
 - 기존 4개 보상 선택도 C++ 카드로 표시한다. 정해진/무작위 유닛·아이템·골드 보상을 기존 API로 요청한다.
 
-이번 요청에서 제외한 아이템 드래그 장착/해제 UI는 추가하지 않았다. 기존 `RequestEquip` / `RequestUnequip` 거래 API는 유지한다.
+2026-11-30 추가: 보관함 아이템을 누른 채 보드 아군에게 끌어 놓으면 기존 `RequestEquip`으로 장착한다. 아이콘이 커서를 따라가며, 실제 장착 성공 때에만 보관함에서 1개를 소모한다. 빈 바닥/적/슬롯 가득 참/전투·라운드 전환/캡처 해제 시에는 장착을 취소하고 아이템을 유지한다. Esc 또는 우클릭으로도 취소할 수 있다. 기존 규칙에 따라 준비·보상 선택 중 보드 아군에게 최대 3개까지 장착한다. 장비 해제 UI는 이번 변경에서 추가하지 않았다.
 
 ## 이미지 교체
 
@@ -37,15 +37,37 @@
 
 별도 BP 위젯 부모 변경이나 노드 배선은 필요 없다. 실제 메인맵의 기존 상단 HUD, 보상/결과 창과의 최종 위치는 Play에서 확인한다.
 
+### 하단 밀착 상점과 왼쪽 리롤 배치
+
+2026-11-30 기본 배치를 변경했다. 상점은 실제 뷰포트 좌우 전체를 채우고 하단 여백을 0으로 둔다. 16:9가 아닌 화면에서도 기준 영역 밖의 빈 여백까지 포함해 화면 끝에 붙는다. 리롤·잠금 버튼은 왼쪽에 세로 배치하고 유닛 카드는 그 오른쪽에 둔다. 아이템 목록 기본 위치는 `(24, 440)`, 크기는 `(100, 340)`으로 줄여 기존 왼쪽 전투 시작 UI와 겹치지 않도록 했다.
+
+`DA_BattleHUDStyle`을 만들어 컨트롤러에 지정하면 **Layout → Shop**에서 다음을 조절할 수 있다. 현재는 UMG 디자이너에서 드래그 배치하는 구조가 아니라 Data Asset의 수치로 조절하는 구조다.
+
+| 설정 | 용도 / 기본값 |
+| --- | --- |
+| Shop Fill Screen Width | 체크 시 화면 좌우 전체 채움 |
+| Shop Side Margin | 좌우 여백, 0 |
+| Shop Bottom Margin | 아래 여백, 0 |
+| Shop Size | 전체 너비 모드에서는 Y가 높이, 기본 240 |
+| Shop Reroll Position / Size | 상점 내부 리롤 위치 `(16,58)` / 크기 `(172,64)` |
+| Shop Lock Position / Size | 잠금 위치 `(16,134)` / 크기 `(172,48)` |
+| Shop Cards Left | 카드가 시작되는 X 위치, 204 |
+| Inventory Position / Size | 아이템 목록 위치와 크기 |
+
+이전에 만든 스타일 에셋이 있으면 저장된 값이 유지될 수 있으므로 위 설정을 그 에셋에서 맞춘다. 이번 변경은 사용자 BP/스타일 에셋을 자동 저장하지 않는다.
+
 ## 소스 연결
 
 - `BattleHUDSubsystem`: 로컬 플레이어 HUD 생성, 기존 거래 매니저 탐색.
 - `BattleHUDWidget`, `BattleHUDPanels`, `BattleHUDInventory`, `BattleHUDDraw`: 패널 배치/그리기/호버/버튼 입력.
 - `BattleUIInput`: 읽기 전용 유닛 조회와 기존 드래그 → 판매 API 연결.
+- `BattleHUDItemDrag`: 아이템 누름/드래그/취소, Slate 커서에서 월드 유닛 추적, 기존 장착 API 연결. UI 마우스 캡처 중에는 오래된 Viewport 마우스 좌표 대신 실제 Slate 커서를 사용한다.
 - `BattleDamageMeter`: 전투 피해 스냅샷. ReceiveDamage에서 사망/라운드 종료 콜백 전에 기록한다.
 - `BattleUIData`: 실제 아이템 능력치와 스킬 상세 텍스트.
 
 ## 검증
+
+2026-11-30 상점 하단 밀착·왼쪽 리롤·아이템 드래그 장착 변경 후 Development Editor 빌드/링크 성공. UI+Shop+Integration 관련 6개 검사가 모두 경고·실패 없이 통과했다. 1920×1080 / 1280×760 / 2560×1080에서 상점 좌우·하단 밀착과 아이템 목록/상점 간격, 아이템 장착 성공·보관함 1개 소모·잘못된 대상 취소·전투 전환 취소 시 보관함 유지, 기존 구매/보상/판매 및 Slate 렌더링을 검사했다. 최종 보고서: `Saved/Automation/ShopDockAndItemDragFinal/index.json`. 로그·렌더링 이미지: `Saved/ShopDockAndItemDrag`. 실제 메인맵의 전투 시작 WBP와 함께 띄운 화면 및 직접 마우스로 장착하는 Play 검증은 별도 확인한다.
 
 2026-11-29 UE 5.7 Development Editor 빌드/링크 성공. GPU를 사용한 실제 Slate 패널/입력 영역 검사 `ProjectA.UI` 2개는 실패·경고 없이 통과했다. `NativePanels.png`, `NativeSkillTooltip.png`, `NativeRewards.png`, `NativeSaleBlocked.png`를 직접 열어 글자·배치·색을 확인했다.
 

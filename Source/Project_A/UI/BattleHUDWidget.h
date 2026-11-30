@@ -22,6 +22,7 @@ struct FBattleHUDHit
     FString Title;
     FString Detail;
     UTexture2D* Icon = nullptr;
+    FName ItemId;
     int32 Index = 0;
     int32 Revision = 0;
     bool bEnabled = true;
@@ -42,6 +43,7 @@ protected:
     virtual FReply NativeOnMouseButtonDown(const FGeometry&, const FPointerEvent&) override;
     virtual FReply NativeOnMouseButtonUp(const FGeometry&, const FPointerEvent&) override;
     virtual FReply NativeOnMouseWheel(const FGeometry&, const FPointerEvent&) override;
+    virtual void NativeOnMouseCaptureLost(const FCaptureLostEvent&) override;
 };
 
 UCLASS()
@@ -54,6 +56,9 @@ public:
     bool IsOverUI(FVector2D ViewportPoint) const;
     bool IsOverSaleArea(FVector2D ViewportPoint) const;
     bool FinishDragOverUI();
+    bool IsItemDragActive() const { return !DraggingItem.IsNone(); }
+    bool FinishItemDrag();
+    void CancelItemDrag();
     void SetFeedback(const FString& Message);
     int32 PaintRegion(EBattleHUDRegion, const FGeometry&, FSlateWindowElementList&, int32 Layer) const;
     FReply PointerMove(EBattleHUDRegion, const FPointerEvent&);
@@ -66,6 +71,7 @@ protected:
     virtual TSharedRef<SWidget> RebuildWidget() override;
     virtual int32 NativePaint(const FPaintArgs&, const FGeometry&, const FSlateRect&, FSlateWindowElementList&, int32, const FWidgetStyle&, bool) const override;
     virtual void NativeConstruct() override;
+    virtual void NativeDestruct() override;
     virtual void NativeTick(const FGeometry&, float) override;
 private:
     friend class FNativeBattleHUDInteractionTest;
@@ -90,6 +96,14 @@ private:
     float FeedbackSeconds = 0.f;
     float RefreshSeconds = 0.f;
     int32 InventoryPage = 0, MeterScroll = 0;
+    FName DraggingItem;
+    FVector2D ItemDragStart = FVector2D::ZeroVector;
+    bool bItemDragMoved = false;
+    int32 ItemDragRound = 0;
+    TWeakObjectPtr<AShopTransactionManager> ItemDragManager;
+    bool BeginItemDrag(FName ItemId);
+    void UpdateItemDrag();
+    bool ApplyItemDrop(ABattleUnitBase* Target);
     FVector2D ScreenToDesign(FVector2D Point) const;
     FVector2D AbsoluteToDesign(FVector2D Point) const;
     void Layout();

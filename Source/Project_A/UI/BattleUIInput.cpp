@@ -49,6 +49,13 @@ bool AAutoBattlePlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
     auto* UI = GetWorld() ? GetWorld()->GetSubsystem<UBattleHUDSubsystem>() : nullptr;
     if (!bUseNativeBattleHUD || !UI || !UI->IsActive()) return Super::InputKey(Params);
+    if(UI->GetHUD()->IsItemDragActive())
+    {
+        if((Params.Key==EKeys::Escape || Params.Key==EKeys::RightMouseButton) && Params.Event==IE_Pressed)
+        {UI->GetHUD()->CancelItemDrag();return true;}
+        if(Params.Key==EKeys::LeftMouseButton)
+        {if(Params.Event==IE_Released)UI->GetHUD()->FinishItemDrag();return true;}
+    }
     if (Params.Key == EKeys::Escape && Params.Event == IE_Pressed)
     { CancelUnitDrag(); ClearSelection(); return true; }
     if (Params.Key != EKeys::LeftMouseButton) return Super::InputKey(Params);
