@@ -5,6 +5,7 @@
 #include "../AutoBattleGameMode.h"
 #include "../Shop/ShopTransactionManager.h"
 #include "../Shop/RosterManager.h"
+#include "../Shop/ShopPanel.h"
 #include "../Shop/UnitPlacement.h"
 #include "Engine/World.h"
 #include "Engine/LocalPlayer.h"
@@ -17,7 +18,9 @@ void UBattleHUDSubsystem::Tick(float DeltaTime)
 {
     if (!GetWorld() || GetWorld()->GetNetMode() == NM_DedicatedServer) return;
     auto* PC = Cast<AAutoBattlePlayerController>(GetWorld()->GetFirstPlayerController());
-    if (!PC || !PC->IsLocalController() || !PC->GetLocalPlayer() || !PC->bUseNativeBattleHUD)
+    // 테스트 맵은 팀원 UI를 사용하고 기존 맵의 HUD는 유지한다.
+    const auto* ShopPanel = GetWorld()->GetSubsystem<UShopPanel>();
+    if ((ShopPanel && ShopPanel->UsesWidgetScreen()) || !PC || !PC->IsLocalController() || !PC->GetLocalPlayer() || !PC->bUseNativeBattleHUD)
     { if (HUD) { HUD->RemoveFromParent(); HUD = nullptr; } return; }
     if (!Cast<AAutoBattleGameMode>(GetWorld()->GetAuthGameMode())) return;
     if (HUD && HUD->GetOwningPlayer() != PC) { HUD->RemoveFromParent(); HUD = nullptr; }

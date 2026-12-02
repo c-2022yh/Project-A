@@ -130,8 +130,18 @@ UDarkKnightJudgmentSkill::UDarkKnightJudgmentSkill()
 
 void UDarkKnightJudgmentSkill::ApplyStrikeHit(ABattleUnitBase* Target, const FUnitDamageRequest& Damage)
 {
-    if (!Target->ReceiveDamage(Damage).bApplied || !IsValid(Target) || !Target->IsAlive()) return;
+    if (!IsValid(Target) || !Target->ReceiveDamage(Damage).bApplied) return;
+    // 처치된 적도 실제 적중 섬광을 받는다. 사망 후에는 기절만 생략한다.
+    PresentImpact(Target, Damage.ActionId);
+    if (!IsValid(Target) || !Target->IsAlive()) return;
     FUnitStatModifier Stun;
     Stun.bStun = true;
     Target->AddModifier(TEXT("DarkKnightJudgment"), Stun, StunSeconds);
+}
+
+void UDarkKnightJudgmentSkill::BeginCast(int32 ActionId)
+{
+    Super::BeginCast(ActionId);
+    // 공통 수명 검사로 타격 시도·시전 취소·사망·전투 종료 시 검 발광을 정리한다.
+    PresentState(OwnerUnit, Settings.SkillId, ESkillVisualState::CastingUntilImpact, ActionId);
 }

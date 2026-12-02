@@ -71,6 +71,7 @@ class PROJECT_A_API UDarkKnightJudgmentSkill : public UBarbarianGroundSlamSkill
 
 public:
     UDarkKnightJudgmentSkill();
+    virtual void BeginCast(int32 ActionId) override;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Judgment|Stun", meta=(ClampMin="0", Units="s"))
     float StunSeconds = 1.5f;

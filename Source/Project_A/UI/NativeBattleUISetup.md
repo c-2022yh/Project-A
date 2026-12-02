@@ -65,6 +65,15 @@
 - `BattleDamageMeter`: 전투 피해 스냅샷. ReceiveDamage에서 사망/라운드 종료 콜백 전에 기록한다.
 - `BattleUIData`: 실제 아이템 능력치와 스킬 상세 텍스트.
 
+## 팀원 UI 병합 (2026-12-02)
+
+- `hongmin_`의 공통 UI/타이틀, DPI 비율 조절, 메뉴 및 대기석 합성 변경을 병합했다.
+- 기존 맵은 현재 Battle HUD를 유지한다. `/Game/UITestMap/MainMap_Intergration1`에서는 팀원의 `ProjectBattleScreen`을 사용하며, 두 HUD가 함께 생성되지 않도록 분기한다.
+- 타이틀 확인 맵은 `/Game/UITestMap/TitleMap`이며 시작 버튼은 위 UI 테스트 전투 맵으로 이동한다. 일시정지/결과 메뉴와 전투 시작 자동 배치는 새 전투 화면 경로에 연결되어 있다.
+- 전투 중 대기석 유닛끼리 즉시 합성하는 규칙은 공통 거래 처리에 적용된다. 기존 합성 재료 연출용 위치 저장도 유지한다.
+- 프로젝트 공통 DPI 설정이 변경되므로 기존 메인맵 UI와 다른 해상도에서의 최종 배치는 Play에서 확인한다.
+- UE 5.7 Development Editor 빌드/링크 성공. `ProjectA.UI + ProjectA.Shop + ProjectA.Integration` 7개 검사 모두 성공(검사별 경고/실패 0). 기존 HUD 렌더 이미지도 확인했다. 결과는 `Saved/Automation/TeamUIMerge/index.json`, 빌드/검사 로그는 `Saved/TeamUIMerge`에 보관한다. 엔진 초기화 중 `Condition failed` 로그는 이전 11월 30일 검사 로그에서도 확인되며 이번 7개 검사 결과와는 구분한다. 팀원 타이틀/전투 테스트 맵의 직접 Play 및 메뉴/자동 배치 동작 확인은 남아 있다.
+
 ## 검증
 
 2026-11-30 상점 하단 밀착·왼쪽 리롤·아이템 드래그 장착 변경 후 Development Editor 빌드/링크 성공. UI+Shop+Integration 관련 6개 검사가 모두 경고·실패 없이 통과했다. 1920×1080 / 1280×760 / 2560×1080에서 상점 좌우·하단 밀착과 아이템 목록/상점 간격, 아이템 장착 성공·보관함 1개 소모·잘못된 대상 취소·전투 전환 취소 시 보관함 유지, 기존 구매/보상/판매 및 Slate 렌더링을 검사했다. 최종 보고서: `Saved/Automation/ShopDockAndItemDragFinal/index.json`. 로그·렌더링 이미지: `Saved/ShopDockAndItemDrag`. 실제 메인맵의 전투 시작 WBP와 함께 띄운 화면 및 직접 마우스로 장착하는 Play 검증은 별도 확인한다.

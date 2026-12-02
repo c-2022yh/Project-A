@@ -399,7 +399,7 @@ ETransactionResult AShopTransactionManager::AddUnit(const FShopOffer& Offer, int
     TArray<ARosterManager::FMerge> Merges;
     const FUnitPosition FreeSlot = Roster->GetBench()->FindFreeSlot();
     const auto Plan = Roster->PlanAdmission(Offer, Stars, FreeSlot,
-        Match.Phase == EShopPhase::Preparation, Changes, Merges);
+        Match.Phase, Changes, Merges);
     if (Plan != ETransactionResult::Success) return Plan;
 
     FMergeMaterialVisualSnapshot IncomingVisual;

@@ -111,13 +111,24 @@ bool FDirectionalMeleeSkillTest::RunTest(const FString& Parameters)
 
         Caster->CurrentTarget = FrontUnit;
         Caster->GainMana(80.f);
-        if (bSpear) Caster->GetEquippedSkills()[0]->Presentation.State.Glow.Strength = 1.f;
+        if (bSpear || bDarkKnight) Caster->GetEquippedSkills()[0]->Presentation.State.Glow.Strength = 1.f;
+        int32 JudgmentImpacts=0,JudgmentSounds=0,JudgmentFatalImpacts=0;
+        if(bDarkKnight)
+        {
+            auto* ImpactSound=NewObject<USoundWave>(F.World);
+            Caster->GetEquippedSkills()[0]->Presentation.Impact.Sound=ImpactSound;
+            for(auto* Victim:{FrontUnit,LeftUnit,RightUnit,BackUnit})
+                Victim->SkillPresentation->OnCueRequested.AddLambda([&,Victim,ImpactSound](const FSkillPresentationCue& Cue,const FVector&,bool bSound)
+                {if(Cue.Sound==ImpactSound){++JudgmentImpacts;if(bSound)++JudgmentSounds;if(!Victim->IsAlive())++JudgmentFatalImpacts;}});
+        }
         if (!TestTrue(TEXT("Adjacent primary target starts cast"), Caster->TryCastSkill())) return false;
         if (bSpear) TestEqual(TEXT("Spear cast starts one glow state"), Caster->SkillPresentation->GetActiveStateVisualCount(), 1);
+        if (bDarkKnight) TestEqual(TEXT("Judgment cast starts one weapon glow"), Caster->SkillPresentation->GetActiveStateVisualCount(), 1);
         const int32 ActionId = Caster->ActiveActionId;
         Caster->CurrentTarget = LeftUnit;
         TestTrue(TEXT("Cast resolves the original tiles despite retargeting"), Caster->CommitSkillEffect(ActionId));
         if (bSpear) TestEqual(TEXT("Spear hit attempt clears glow before recovery ends"), Caster->SkillPresentation->GetActiveStateVisualCount(), 0);
+        if (bDarkKnight) TestEqual(TEXT("Judgment hit clears weapon glow before recovery ends"), Caster->SkillPresentation->GetActiveStateVisualCount(), 0);
         TestFalse(TEXT("Duplicate impact is rejected"), Caster->CommitSkillEffect(ActionId));
         Caster->FinishAction(ActionId);
         TestEqual(TEXT("Primary tile takes primary skill damage without a crit"), FrontUnit->CurrentHP,
@@ -128,12 +139,34 @@ bool FDirectionalMeleeSkillTest::RunTest(const FString& Parameters)
         TestEqual(TEXT("Behind primary tile"), BackUnit->CurrentHP, bSpear ? 860.f : 1000.f);
         if (bDarkKnight)
         {
+            TestEqual(TEXT("Each judgment victim gets exactly one impact, duplicate notify ignored"),JudgmentImpacts,3);
+            TestEqual(TEXT("Judgment impact sound plays once for three victims"),JudgmentSounds,1);
             TestTrue(TEXT("Judgment stuns only its three occupied tiles"),
                 FrontUnit->IsStunned() && LeftUnit->IsStunned() && RightUnit->IsStunned() && !BackUnit->IsStunned());
             RightUnit->Tick(0.75f);
             FrontUnit->Tick(0.75f);
             TestFalse(TEXT("Resistant enemy recovers after 0.75 seconds"), RightUnit->IsStunned());
             TestTrue(TEXT("Normal enemy stays stunned"), FrontUnit->IsStunned());
+            // 처치 타격에도 연출은 남기고, 시전 취소에는 잘못된 적중 연출이 없어야 한다.
+            FrontUnit->CurrentHP=1.f;Caster->CurrentTarget=FrontUnit;Caster->GainMana(80.f);
+            TestTrue(TEXT("Judgment can begin lethal cast"),Caster->TryCastSkill());
+            TestTrue(TEXT("Judgment lethal hit commits"),Caster->CommitSkillEffect(Caster->ActiveActionId));
+            TestEqual(TEXT("Lethal judgment still presents all three impacts"),JudgmentImpacts,6);
+            TestEqual(TEXT("Killed victim receives impact presentation"),JudgmentFatalImpacts,1);
+            TestEqual(TEXT("One sound per judgment action"),JudgmentSounds,2);
+            Caster->FinishAction(Caster->ActiveActionId);
+            Caster->CurrentTarget=LeftUnit;Caster->GainMana(80.f);
+            TestTrue(TEXT("Judgment starts before interruption"),Caster->TryCastSkill());
+            const int32 InterruptedAction=Caster->ActiveActionId;
+            FUnitStatModifier Interrupted;Interrupted.bStun=true;Caster->AddModifier(TEXT("InterruptJudgment"),Interrupted,2.f);
+            TestEqual(TEXT("Interrupted judgment clears casting glow"),Caster->SkillPresentation->GetActiveStateVisualCount(),0);
+            TestFalse(TEXT("Interrupted notify cannot hit"),Caster->CommitSkillEffect(InterruptedAction));
+            TestEqual(TEXT("Interruption emits no extra impacts"),JudgmentImpacts,6);
+            Caster->RemoveEffect(TEXT("InterruptJudgment"));Caster->CurrentTarget=LeftUnit;Caster->GainMana(80.f);
+            TestTrue(TEXT("Judgment starts before combat stop"),Caster->TryCastSkill());
+            TestEqual(TEXT("Judgment glow active before stop"),Caster->SkillPresentation->GetActiveStateVisualCount(),1);
+            Caster->StopCombat();
+            TestEqual(TEXT("Combat stop clears judgment glow"),Caster->SkillPresentation->GetActiveStateVisualCount(),0);
         }
 
         if (bSpear)
