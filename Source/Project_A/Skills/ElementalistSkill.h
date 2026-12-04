@@ -12,6 +12,12 @@ class PROJECT_A_API UElementalistSkill : public UUnitActiveSkill
     GENERATED_BODY()
 
 public:
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Elementalist|Presentation", meta=(ToolTip="켜면 얼음/불 전용 연출을 사용한다. 해제하면 기존 공통 Presentation을 사용한다."))
+    bool bUseFormPresentation = false;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Elementalist|Presentation", meta=(EditCondition="bUseFormPresentation"))
+    FUnitSkillPresentation FrostPresentation;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Elementalist|Presentation", meta=(EditCondition="bUseFormPresentation"))
+    FUnitSkillPresentation FirePresentation;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Elementalist|Frost", meta=(ClampMin="1"))
     float FrostMaxMana = 45.f;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Elementalist|Frost", meta=(ClampMin="0"))
@@ -58,6 +64,7 @@ public:
     void OnMeteorTelegraph(ABoardTile* Center, const TArray<ABoardTile*>& Tiles, float DelaySeconds);
 
     virtual FUnitSkillDefinition BuildSettings() const override;
+    virtual const FUnitSkillPresentation& GetActionPresentation(int32 ActionId) const override;
     virtual void RefreshCastSettings() override;
     virtual void ResetRuntime() override;
     virtual void ModifyMaxMana(float& MaxMana) const override;
@@ -69,6 +76,8 @@ public:
     virtual void Execute_Implementation(ABattleUnitBase* Target, int32 ActionId) override;
 
 private:
+    // 전투 종료까지 보관해 선행 얼음창과 후속 유성의 연출이 섞이지 않게 한다.
+    UPROPERTY(Transient) TMap<int32, FUnitSkillPresentation> ActionPresentations;
     void QueueMeteorAtCastStart(int32 ActionId);
     EElementalForm NextForm = EElementalForm::Frost;
     EElementalForm CastingForm = EElementalForm::Frost;

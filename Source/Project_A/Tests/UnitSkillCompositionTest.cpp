@@ -4,6 +4,8 @@
 #include "../Skills/BishopVictoryBlessingSkill.h"
 #include "../BattleUnitBase.h"
 #include "../BoardTile.h"
+#include "../Presentation/SkillPresentationComponent.h"
+#include "Sound/SoundWave.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "Engine/DataTable.h"
@@ -340,6 +342,22 @@ bool FBishopVictoryBlessingTest::RunTest(const FString& Parameters)
     ABattleUnitBase* Bench = F.Spawn(TEXT("Bench"), Data, EBattleTeam::Player, 4);
     ABattleUnitBase* Enemy = F.Spawn(TEXT("Enemy"), Data, EBattleTeam::Enemy, 5);
     if (!First || !Second || !Ally || !Dead || !Bench || !Enemy) { AddError(TEXT("Could not create Bishop fixture")); return false; }
+    int32 ApplicationCues = 0, ApplicationSounds = 0, ReleaseSounds = 0;
+    USoundBase* AppliedSound = NewObject<USoundWave>(F.World);
+    USoundBase* ReleaseSound = NewObject<USoundWave>(F.World);
+    for (auto* Bishop : {First, Second})
+    {
+        auto* Skill = Bishop->GetEquippedSkills()[0];
+        Skill->Presentation.Applied.Sound = AppliedSound;
+        Skill->Presentation.Release.Sound = ReleaseSound;
+        Skill->Presentation.State.Glow.Strength = 1.f;
+    }
+    for (auto* Unit : {First, Second, Ally, Dead, Bench, Enemy})
+        Unit->SkillPresentation->OnCueRequested.AddLambda([&](const FSkillPresentationCue& Cue, const FVector&, bool bSound)
+        {
+            if (Cue.Sound == AppliedSound) { ++ApplicationCues; if (bSound) ++ApplicationSounds; }
+            if (Cue.Sound == ReleaseSound && bSound) ++ReleaseSounds;
+        });
     TestTrue(TEXT("Waiting ally is placed on bench"), Bench->SetWaitingPlacement(FVector(0, -1000, 0)));
     TArray<ABattleUnitBase*> Roster = {First, Second, Ally, Dead, Bench, Enemy};
     for (ABattleUnitBase* Unit : Roster) Unit->SetCombatRoster(Roster);
@@ -363,6 +381,10 @@ bool FBishopVictoryBlessingTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Enemy excluded"), !Enemy->ActiveModifiers.ContainsByPredicate([&](const FUnitTimedModifier& E) { return E.EffectId == BlessingId; }));
     TestTrue(TEXT("Dead ally excluded"), Dead->ActiveModifiers.IsEmpty());
     TestTrue(TEXT("Bench ally excluded"), Bench->ActiveModifiers.IsEmpty());
+    TestEqual(TEXT("Only three living board allies get application cues"), ApplicationCues, 3);
+    TestEqual(TEXT("Army-wide application sound plays once"), ApplicationSounds, 1);
+    TestEqual(TEXT("Blessing release sound plays once"), ReleaseSounds, 1);
+    TestEqual(TEXT("Recipient loop follows actual buff state"), Ally->SkillPresentation->GetActiveStateVisualCount(), 1);
     TestEqual(TEXT("Buff does not block basic-hit mana"), Ally->GainMana(10.f), 10.f);
 
     Ally->Tick(2.f);
@@ -373,16 +395,21 @@ bool FBishopVictoryBlessingTest::RunTest(const FString& Parameters)
     for (const FUnitTimedModifier& E : Ally->ActiveModifiers)
         if (E.EffectId == BlessingId) { ++Count; TestEqual(TEXT("Reapplication refreshes five seconds"), E.RemainingSeconds, 5.f); }
     TestEqual(TEXT("Multiple Bishops share one buff"), Count, 1);
+    TestEqual(TEXT("Reapplication does not duplicate sustained visual"), Ally->SkillPresentation->GetActiveStateVisualCount(), 1);
+    TestEqual(TEXT("Second cast replays application cue for all three allies"), ApplicationCues, 6);
+    TestEqual(TEXT("Second cast has one more application sound"), ApplicationSounds, 2);
     TestTrue(TEXT("Second Bishop does not stack the buff"), FMath::IsNearlyEqual(Ally->FinalStats.AttackDamage, 130.f));
     // 180 * 1.3 등의 float 곱셈 오차를 허용하되 실제 중첩 차이는 구분한다.
     TestTrue(TEXT("Star level does not multiply buff percentage"), FMath::IsNearlyEqual(Second->FinalStats.AttackDamage, 234.f, 0.001f));
     First->ReceiveDamage(Fatal); Second->ReceiveDamage(Fatal);
+    TestEqual(TEXT("Target visual survives both casters dying"), Ally->SkillPresentation->GetActiveStateVisualCount(), 1);
     TestTrue(TEXT("Buff survives both casters dying"), FMath::IsNearlyEqual(Ally->FinalStats.AttackDamage, 130.f));
     Ally->Tick(4.9f);
     TestTrue(TEXT("Buff remains before expiry"), FMath::IsNearlyEqual(Ally->FinalStats.AbilityPower, 130.f));
     Ally->Tick(0.2f);
     TestEqual(TEXT("AD restored after expiry"), Ally->FinalStats.AttackDamage, 100.f);
     TestEqual(TEXT("AP restored after expiry"), Ally->FinalStats.AbilityPower, 100.f);
+    TestEqual(TEXT("Buff expiry clears recipient visual"), Ally->SkillPresentation->GetActiveStateVisualCount(), 0);
     TestTrue(TEXT("Other skill remains after expiry"), FMath::IsNearlyEqual(Ally->FinalStats.AttackSpeed, 0.9f, 0.0001f));
 
     // 사망한 대상의 축복은 즉시 제거하고 다른 효과는 기존 수명 정책을 유지한다.

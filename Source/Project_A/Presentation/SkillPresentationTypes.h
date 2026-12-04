@@ -12,7 +12,7 @@ enum class ESkillVisualAnchor : uint8 { UnitRoot, Body, MainHand, OffHand, AutoW
 
 // 타이머가 아니라 실제 게임플레이 상태의 존재 여부로 지속 표시를 정리한다.
 UENUM()
-enum class ESkillVisualState : uint8 { Modifier, Shield, Periodic, ArmedAttack, CastingUntilImpact };
+enum class ESkillVisualState : uint8 { Modifier, Shield, Periodic, ArmedAttack, CastingUntilImpact, BasicAttackReady };
 
 USTRUCT(BlueprintType)
 struct PROJECT_A_API FSkillPresentationCue

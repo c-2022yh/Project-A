@@ -23,6 +23,7 @@ public:
         const FUnitDamageResult& Result) override { return false; }
     virtual void ConfigureMeleeCombo(float AttackDamage, float AbilityPower, float& FirstRawDamage,
         float& FollowupRawDamage, float& OutFollowupTimeRatio, bool& bFollowupUsesNotify) const override;
+    virtual bool UsesRepeatedBasicAttackNotify() const override { return true; }
 };
 
 UCLASS(Blueprintable, HideCategories=(Skill))
@@ -43,4 +44,5 @@ public:
     bool bUseAnimNotify = false;
 
     virtual FUnitSkillDefinition BuildSettings() const override;
+    virtual void BeginCast(int32 ActionId) override;
 };

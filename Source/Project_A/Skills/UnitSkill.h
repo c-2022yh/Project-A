@@ -46,6 +46,13 @@ public:
     virtual void ConfigureMeleeCombo(float AttackDamage, float AbilityPower, float& FirstRawDamage,
         float& FollowupRawDamage, float& FollowupTimeRatio, bool& bFollowupUsesNotify) const {}
     virtual void ModifyBasicAttackRelease(float AttackDamage, float CriticalMultiplier, FUnitDamageRequest& Damage) const {}
+    // 이도류만 같은 AttackHit Notify의 두 번째 호출을 후속 타격으로 사용한다.
+    virtual bool UsesRepeatedBasicAttackNotify() const { return false; }
+    // 실제 발사 직전에 복사한다. 비행 중에는 이후 공격 카운트/스킬 기본값 변경을 읽지 않는다.
+    virtual void ModifyBasicAttackPresentation(const FUnitDamageRequest& Damage, FUnitProjectileVisualDefinition& Visual,
+        FSkillPresentationCue& Release, FSkillPresentationCue& Impact) const {}
+    virtual bool OverridesBasicAttackSwingSound() const { return false; }
+    virtual bool IsBasicAttackPresentationReady() const { return false; }
     virtual void OnBasicAttackReleased() {}
     // 근접 평타와 평타 투사체가 실제로 피해를 적용한 뒤 결과를 받는다.
     virtual void OnBasicAttackLanded(const FUnitDamageResult& Result) {}
@@ -66,6 +73,8 @@ public:
     virtual void ClearExecution();
     virtual void TickRuntime(float DeltaSeconds) {}
     void PresentCastStart();
+    // 비행/예약 중 다음 주문으로 전환해도 원래 시전의 연출을 조회한다.
+    virtual const FUnitSkillPresentation& GetActionPresentation(int32 ActionId) const { return Presentation; }
     void PresentRelease(int32 ActionId);
     void PresentImpact(ABattleUnitBase* Target, int32 ActionId);
     void PresentState(ABattleUnitBase* Target, FName EffectId, ESkillVisualState Kind, int32 ActionId);

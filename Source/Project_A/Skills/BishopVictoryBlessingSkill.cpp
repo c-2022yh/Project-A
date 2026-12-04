@@ -28,6 +28,7 @@ void UBishopVictoryBlessingSkill::Execute_Implementation(ABattleUnitBase* Target
     if (!IsValid(Caster) || !Caster->bInCombat || !Caster->IsAlive() || Caster->ActiveActionId != ActionId) return;
     const float Duration = NonNegative(DurationSeconds);
     if (Duration <= 0.f) return;
+    PresentRelease(ActionId);
 
     // 발동 시점의 목록을 복사한다. 사망자/대기석/다른 팀은 제외하고 자신은 포함한다.
     TArray<TWeakObjectPtr<ABattleUnitBase>> Allies;
@@ -57,5 +58,9 @@ void UBishopVictoryBlessingSkill::Execute_Implementation(ABattleUnitBase* Target
     }
     // 연출 콜백이 전투 상태를 변경해도 전체 버프 적용 순서를 바꾸지 않는다.
     for (const auto& Ally : Applied)
-        if (ABattleUnitBase* Unit = Ally.Get()) OnBlessingApplied(Unit, Duration);
+        if (ABattleUnitBase* Unit = Ally.Get())
+        {
+            PresentState(Unit, VictoryBlessingId, ESkillVisualState::Modifier, ActionId);
+            OnBlessingApplied(Unit, Duration);
+        }
 }

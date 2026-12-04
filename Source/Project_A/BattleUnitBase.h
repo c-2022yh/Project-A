@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "UnitTypes.h"
 #include "Skills/UnitSkillProgress.h"
+#include "Presentation/SkillPresentationTypes.h"
 #include "BattleUnitBase.generated.h"
 
 class ABoardTile;
@@ -167,6 +168,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") void SetOvertimeBonuses(float AttackSpeedBonus, float DamageBonus);
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool TryBasicAttack();
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool CommitAttackHit(int32 ActionId);
+    bool ShouldSuppressBasicAttackSwingSound() const { return bOverrideAttackSwingSound; }
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool CommitFollowupAttackHit(int32 ActionId);
     UFUNCTION(BlueprintPure, Category="Unit|Combat") bool IsCombatStealthed() const;
     void BeginCastStealth(int32 ActionId);
@@ -260,6 +262,7 @@ private:
         float Lifetime = 0.f;
         bool bBasic = false;
         FUnitProjectileVisualDefinition Visual;
+        FSkillPresentationCue BasicImpact;
         FUnitDamageRequest Damage;
         FUnitSkillDefinition Skill;
         TWeakObjectPtr<UUnitSkillBase> SkillInstance;
@@ -279,6 +282,7 @@ private:
     FUnitProjectileView MakeProjectileView(const FPendingProjectile& Projectile) const;
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FUnitProjectileViewTest;
+    friend class FSniperPrecisionPresentationTest;
 #endif
     UPROPERTY(Transient) TArray<TObjectPtr<ABattleUnitBase>> CombatRoster;
     UPROPERTY(Transient) TObjectPtr<ABoardTile> PreparationTile = nullptr;
@@ -310,6 +314,7 @@ private:
     FUnitDamageRequest FollowupAttackDamage;
     float ActiveAttackDamageStat = 0.f;
     float ActiveAttackCriticalMultiplier = 1.f;
+    bool bOverrideAttackSwingSound = false;
     float FollowupAttackTimeRatio = 0.f;
     int32 StealthActionId = 0;
     int32 VanishActionId = 0;
@@ -389,7 +394,8 @@ private:
     bool IsInRange(const ABattleUnitBase* Target, int32 Range) const;
     ABattleUnitBase* SelectSkillTarget(const FUnitSkillDefinition& Skill) const;
     FUnitDamageRequest MakeDamage(float Raw, EUnitDamageType Type, EUnitDamageSource Source, FName SkillId, int32 ActionId, bool bRollCritical) const;
-    void ReportBasicHit(ABattleUnitBase* Target, const FUnitDamageRequest& Request, const FUnitDamageResult& Result);
+    void ReportBasicHit(ABattleUnitBase* Target, const FUnitDamageRequest& Request, const FUnitDamageResult& Result,
+        const FSkillPresentationCue* Impact = nullptr);
     void ResolveArmedBasicAttack(const FUnitDamageRequest& Request, const FUnitDamageResult& Result);
     void ReleaseArmedBasicAttack(int32 ActionId);
     void DispatchTrigger(EUnitTrigger Trigger, const FUnitDamageRequest& Context, const FUnitDamageResult& Result = FUnitDamageResult());

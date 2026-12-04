@@ -684,6 +684,7 @@ void ABattleUnitBase::ReleaseMove(bool bCompleted)
 }
 void ABattleUnitBase::CancelAction(bool bRefundMana)
 {
+    bOverrideAttackSwingSound = false;
     EndSkillVanish();
     // 사망/전투 종료/라운드 초기화와 시전 취소 시 남은 반짝임도 즉시 정리한다.
     if (IsValid(SkillCastEffect)) SkillCastEffect->DeactivateImmediate();
@@ -1486,6 +1487,9 @@ bool ABattleUnitBase::TryBasicAttack()
         FollowupAttackDamage.Type = EUnitDamageType::Magical;
         FollowupAttackDamage.DamageId = FGuid::NewGuid();
     }
+    bOverrideAttackSwingSound = false;
+    for (const UUnitSkillBase* Skill : SkillInstances)
+        bOverrideAttackSwingSound |= Skill->OverridesBasicAttackSwingSound();
     if (Definition.Animations.AttackMontage)
         if (UAnimInstance* Anim = Body->GetAnimInstance())
             Anim->Montage_Play(Definition.Animations.AttackMontage, Definition.Animations.AttackMontage->GetPlayLength() / ActionDuration);
@@ -1495,7 +1499,15 @@ bool ABattleUnitBase::TryBasicAttack()
 bool ABattleUnitBase::CommitAttackHit(int32 ActionId)
 {
     if (!bInCombat || !IsAlive() || IsStunned() || ActionState != EUnitActionState::BasicAttack
-        || ActiveActionId != ActionId || ActionId <= 0 || bActionCommitted) return false;
+        || ActiveActionId != ActionId || ActionId <= 0) return false;
+    if (bActionCommitted)
+    {
+        // 공통 ABP의 AttackHit 연결을 그대로 사용하며 일반 유닛의 중복 타격은 계속 차단한다.
+        if (bHasFollowupAttack && bFollowupUsesNotify)
+            for (const UUnitSkillBase* Skill : SkillInstances)
+                if (Skill->UsesRepeatedBasicAttackNotify()) return CommitFollowupAttackHit(ActionId);
+        return false;
+    }
     // 이벤트보다 먼저 판정을 확정해 같은 Notify가 재진입해도 중복 적용하지 않는다.
     bActionCommitted = true;
     ABattleUnitBase* Target = ActionTarget.Get();
@@ -1521,15 +1533,24 @@ bool ABattleUnitBase::CommitAttackHit(int32 ActionId)
         Skill->ModifyBasicAttackRelease(ActiveAttackDamageStat, ActiveAttackCriticalMultiplier, Damage);
     Damage.RawDamage = Positive(Damage.RawDamage * (1.f + ExtraMultiplier) + ExtraFlat);
     Damage.Victim = Target;
+    // 발사 순간의 연출을 복사해 비행 중 카운터가 바뀌어도 같은 강화탄을 유지한다.
+    FUnitProjectileVisualDefinition Visual = Definition.BasicAttack.ProjectileVisual;
+    FSkillPresentationCue ReleaseCue, ImpactCue;
+    for (const UUnitSkillBase* Skill : SkillInstances)
+        Skill->ModifyBasicAttackPresentation(Damage, Visual, ReleaseCue, ImpactCue);
     if (Definition.BasicAttack.Delivery == EUnitAttackDelivery::Projectile)
     {
         FPendingProjectile Shot; Shot.bBasic = true; Shot.Target = Target; Shot.Damage = Damage;
         Shot.Speed = Definition.BasicAttack.ProjectileSpeed; Shot.Lifetime = Definition.BasicAttack.ProjectileMaxLifetime;
-        Shot.Visual = Definition.BasicAttack.ProjectileVisual;
+        Shot.Visual = Visual;
+        Shot.BasicImpact = ImpactCue;
         const int32 Generation = CombatGeneration;
         if (!LaunchProjectile(MoveTemp(Shot))) ReleaseArmedBasicAttack(ActionId);
         else if (bInCombat && CombatGeneration == Generation)
+        {
             for (UUnitSkillBase* Skill : SkillInstances) Skill->OnBasicAttackReleased();
+            if (SkillPresentation) SkillPresentation->Play(ReleaseCue);
+        }
     }
     else
     {
@@ -1539,6 +1560,7 @@ bool ABattleUnitBase::CommitAttackHit(int32 ActionId)
         const FVector BeamEnd = bInstant ? Target->GetActorLocation()
             + FVector(0, 0, Target->GetHealthBarHeight() * 0.5f) : FVector::ZeroVector;
         for (UUnitSkillBase* Skill : SkillInstances) Skill->OnBasicAttackReleased();
+        if (SkillPresentation) SkillPresentation->Play(ReleaseCue);
         TGuardValue<bool> Guard(bMeleePrimaryResolving, true);
         const FUnitDamageResult Result = Target->ReceiveDamage(Damage);
         if (bInstant && Result.bApplied && Definition.BasicAttack.BeamEffect)
@@ -1554,7 +1576,7 @@ bool ABattleUnitBase::CommitAttackHit(int32 ActionId)
             }
         }
         if (ActiveActionId == ActionId) bMeleeHitReported = Result.bApplied;
-        ReportBasicHit(Target, Damage, Result);
+        ReportBasicHit(Target, Damage, Result, &ImpactCue);
     }
     return true;
 }
@@ -1575,10 +1597,14 @@ bool ABattleUnitBase::CommitFollowupAttackHit(int32 ActionId)
     if (!bWasReported) ReportBasicHit(Target, Damage, Result);
     return Result.bApplied;
 }
-void ABattleUnitBase::ReportBasicHit(ABattleUnitBase* Target, const FUnitDamageRequest& Request, const FUnitDamageResult& Result)
+void ABattleUnitBase::ReportBasicHit(ABattleUnitBase* Target, const FUnitDamageRequest& Request, const FUnitDamageResult& Result,
+    const FSkillPresentationCue* Impact)
 {
+    // 마지막 타격이나 발사자 사망 후 적중도 대상 위치에서 연출한다.
+    if (Result.bApplied && IsValid(Target) && Impact && Target->SkillPresentation)
+        Target->SkillPresentation->Play(*Impact);
     // 근접 타격과 투사체 도착 모두 피해 적용이 확인된 경우에만 적중음을 재생한다.
-    if (Result.bApplied && IsValid(Target) && Definition.BasicAttack.ImpactSound)
+    if (Result.bApplied && IsValid(Target) && Definition.BasicAttack.ImpactSound && (!Impact || !Impact->Sound))
         UGameplayStatics::PlaySoundAtLocation(this, Definition.BasicAttack.ImpactSound, Target->GetActorLocation());
 
     ResolveArmedBasicAttack(Request, Result);
@@ -1603,6 +1629,7 @@ bool ABattleUnitBase::FinishAction(int32 ActionId)
         if (ActionElapsed < EndTime) return false;
     }
     UUnitSkillBase* Finished = ActionState == EUnitActionState::Casting && SkillInstances.IsValidIndex(ActiveSkillIndex) ? SkillInstances[ActiveSkillIndex].Get() : nullptr;
+    bOverrideAttackSwingSound = false;
     EndSkillVanish(ActionId);
     bSeparateSkillMontages = bSkillCastingStarted = bSkillReleaseStarted = false;
     ActiveSkillCastingMontage = nullptr;
@@ -1964,7 +1991,7 @@ void ABattleUnitBase::TickProjectiles(float Delta)
             if (Shot.bBasic)
             {
                 const FUnitDamageResult Result = Target->ReceiveDamage(Shot.Damage);
-                ReportBasicHit(Target, Shot.Damage, Result);
+                ReportBasicHit(Target, Shot.Damage, Result, &Shot.BasicImpact);
             }
             else if (UUnitSkillBase* Instance = Shot.SkillInstance.Get()) Instance->ApplyImpact(Shot.Skill, Target, Shot.EffectValues, Shot.Damage);
         }
@@ -2640,8 +2667,9 @@ bool FSpellbladeCombatTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Followup waits for primary attack"), Caster->CommitFollowupAttackHit(ComboId));
     TestTrue(TEXT("Primary lands"), Caster->CommitAttackHit(ComboId));
     TestEqual(TEXT("Primary uses physical mitigation and the combo crit"), Enemy->CurrentHP, 962.5f);
-    TestTrue(TEXT("Followup lands"), Caster->CommitFollowupAttackHit(ComboId));
-    TestFalse(TEXT("Followup Notify cannot repeat"), Caster->CommitFollowupAttackHit(ComboId));
+    TestTrue(TEXT("Second shared AttackHit lands followup"), Caster->CommitAttackHit(ComboId));
+    TestFalse(TEXT("Third shared AttackHit cannot repeat"), Caster->CommitAttackHit(ComboId));
+    TestFalse(TEXT("Dedicated followup also cannot repeat"), Caster->CommitFollowupAttackHit(ComboId));
     TestEqual(TEXT("Followup uses magic mitigation and the same crit"), Enemy->CurrentHP, 910.f);
     TestEqual(TEXT("One combo counts as one basic hit"), Caster->BasicHitCount, 1);
     TestEqual(TEXT("Combo awards mana once"), Caster->CurrentMana, 10.f);
@@ -2692,9 +2720,11 @@ bool FSniperPrecisionShotTest::RunTest(const FString& Parameters)
     if (!TestTrue(TEXT("Second projectile releases at another target"), Fire(Second, true))) return false;
     TestEqual(TEXT("Cancelled windup does not increment or switch progress"), Second->CurrentHP, 900.f);
     if (!TestTrue(TEXT("Third projectile releases"), Fire(Second, true))) return false;
-    TestEqual(TEXT("Third shot is guaranteed critical at the configured multiplier"), Second->CurrentHP, 500.f);
+    TestEqual(TEXT("Third shot is normal"), Second->CurrentHP, 800.f);
+    if (!TestTrue(TEXT("Fourth projectile releases"), Fire(First, true))) return false;
+    TestEqual(TEXT("Fourth shot is guaranteed critical at the configured multiplier"), First->CurrentHP, 500.f);
     if (!TestTrue(TEXT("Cycle restarts after the precision shot"), Fire(First, true))) return false;
-    TestEqual(TEXT("Fourth shot is normal"), First->CurrentHP, 800.f);
+    TestEqual(TEXT("Fifth shot is normal"), First->CurrentHP, 400.f);
     Caster->StopCombat();
     TestEqual(TEXT("Round cleanup resets cycle"), Caster->GetEquippedSkills()[0]->Counter, 0);
     return true;

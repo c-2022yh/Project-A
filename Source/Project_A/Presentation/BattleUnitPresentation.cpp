@@ -51,6 +51,9 @@ bool ABattleUnitBase::HasSkillPresentationState(FName EffectId, ESkillVisualStat
             return Effect && Effect->RemainingSeconds > 0.0;
         }
         case ESkillVisualState::ArmedAttack: return HasArmedBasicAttack(SourceSkill);
+        case ESkillVisualState::BasicAttackReady:
+            return IsValid(SourceSkill) && SourceSkill->OwnerUnit==this && SourceSkill->Settings.SkillId==EffectId
+                && SourceSkill->IsBasicAttackPresentationReady();
         case ESkillVisualState::CastingUntilImpact:
             return SourceSkill && ActionState == EUnitActionState::Casting && !bActionCommitted
                 && SkillInstances.IsValidIndex(ActiveSkillIndex) && SkillInstances[ActiveSkillIndex] == SourceSkill;

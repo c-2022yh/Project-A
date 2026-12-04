@@ -117,3 +117,68 @@ MigratedAssets도 없는 Rogue 행을 요구한다. 해당 BP/DT를 예전 기�
 빌드/실행 로그와 변경 전 DT 검사: `Saved/Cost5SkillAudit/`.
 첫 headless 실행의 에셋 탭 복구 충돌은 실행 인자에서 탭 복구를 비활성화하여 우회했다.
 이 자동 검사는 NullRHI로 수행했으므로 시각·사운드·실제 맵 PIE 검증과 별개다.
+
+## 연출 슬롯 추가 연결 (2026-12-03)
+
+### 원소술사
+
+기존 공통 Presentation 설정은 유지된다. `Elementalist → Presentation → Use Form Presentation`을
+켜면 `Frost Presentation`과 `Fire Presentation`을 각각 사용한다. 켠 상태에서 비워둔 항목은 무음/무연출이다.
+스킬 수치·얼음/불 순서·마나·유성 예약 시점은 바꾸지 않는다.
+
+| 슬롯 | 얼음창 | 유성 |
+|---|---|---|
+| Cast Start | 시전 시작 연출/소리 | 시전 시작 연출/소리 |
+| Release | 얼음창 발사 성공 순간 | 시전 완료/발동 Notify 순간. 착탄 예약 시점과는 별개 |
+| Impact | 적중 대상의 얼음 파편/적중음 | 실제 피해를 받은 적 각각의 적중 연출 |
+| Applied | 둔화가 붙는 순간 | 사용하지 않음 |
+| State → Loop | 둔화가 유지되는 동안 대상에 부착 | 사용하지 않음 |
+| Area Preview | 사용하지 않음 | 시전 시작에 각 범위 타일에 예고. 소리는 전체에서 한 번 |
+| Area Impact | 사용하지 않음 | 예약한 시간에 선택한 중앙 타일에서 폭발/착탄음 한 번 |
+
+유성 전체 폭발음은 Area Impact → Sound에 지정하는 것을 권장한다.
+해당 소리가 있으면 개별 대상 Impact 소리는 생략해 같은 폭발음이 겹치지 않게 한다.
+Area Preview NS는 `User.Duration` Float로 남은 지연 시간을 전달받는다.
+예고 NS는 착탄 또는 전투 종료 때 제거된다. State Loop는 대상에 부착되며
+기존 입자도 함께 이동시키려면 Niagara의 Local Space도 확인한다.
+
+연출 설정은 PrepareCast에서 시전별로 복사한다. 비행 중인 얼음창이나 예약된 유성이
+다음 원소/다음 시전으로 바뀌어도 원래 설정을 사용한다. 시전자 사망 뒤에도 기존 예약 규칙대로
+연출하며 StopCombat/라운드 초기화 시 시전별 설정을 비운다.
+기존 OnFormChanged / OnMeteorTelegraph BP 이벤트는 유지한다. 기존 BP에서 같은 NS·소리를
+직접 생성했다면 새 슬롯과 중복되지 않게 한 경로를 선택한다.
+
+### 비숍
+
+기존 공통 Presentation에 지정한다.
+
+- Cast Start: 시전 시작.
+- Release: 유효한 축복 발동 시 시전자에서 한 번.
+- Applied: 실제 버프를 받은 아군 각각의 부여 섬광. 기본 설정은 전체 시전에서 소리 한 번.
+- State → Loop: 해당 아군의 축복이 유지되는 동안 부착. 만료·대상 사망·전투 종료 시 제거.
+- Impact는 축복 부여에 사용하지 않는다.
+
+같은 축복을 갱신해도 지속 NS는 중복 생성하지 않는다. 갱신 시 Applied는 다시 재생한다.
+버프와 지속 연출은 시전자가 죽어도 대상의 실제 효과가 끝날 때까지 유지된다.
+OnBlessingApplied 이벤트는 기존대로 호출하므로 이미 같은 부여 연출을 넣었다면 중복 생성을 확인한다.
+
+### 현재 에셋 연결 확인과 검증
+
+2026-12-03 읽기 전용 확인: 두 BP 모두 올바른 C++ 부모를 사용한다.
+현재 실제 비숍 BP 이름은 예전 안내의 BP_Skill_BishopVictoryBlessing 대신 `BP_BishopBlessing`이다.
+
+| DT 행 | 현재 임시 연결 | 교체할 기존 BP |
+|---|---|---|
+| Elementalist | BP_Skill_MageFireball | `/Game/BluePrints/Units/Cost5/Elementalist/BP_Skill_ElementalistCast` |
+| Bishop | BP_Skill_PriestHeal | `/Game/BluePrints/Units/Cost5/Bishop/BP_BishopBlessing` |
+
+이번 코딩 작업에서 BP/DT는 자동 수정하지 않았다. 위 Skill Classes 교체 후 에셋 연출을 연결한다.
+원소술사의 Use Form Presentation 기본값은 false이므로 원소별 슬롯을 사용할 때 켠다.
+현재 연결 검사: `Saved/Cost5Presentation/AssetSettings.json`.
+
+Development Editor 빌드 성공. 원소술사 3개·비숍 1개 검사 통과.
+전체 ProjectA.Unit 64개 중 62개 통과(경고 포함 1개), 2개는 이전과 같은
+BehaviorBaseline / MigratedAssets의 기존 데이터 기준 불일치다.
+추가 검사에는 원소별 발사/적중 분리, 다음 시전과 발사자 사망 후 스냅샷 유지,
+선택한 타일 중앙 착탄, 광역 소리 중복 억제, 축복 갱신 시 지속 연출 중복 방지와 만료 정리를 포함한다.
+리포트: `Saved/Automation/Cost5Presentation/index.json`. 실제 시각·음량은 Play에서 확인한다.

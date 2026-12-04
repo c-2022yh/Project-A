@@ -289,6 +289,96 @@ bool FElementalistMeteorTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FElementalistPresentationTest, "ProjectA.Unit.Elementalist.FormPresentationSnapshots",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FElementalistPresentationTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    FFixture F;
+    auto* Caster = F.Spawn(EBattleTeam::Player, F.Board->GetTile(0, 0), 10.f, UElementalistSkill::StaticClass());
+    auto* FrostTarget = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(3, 0));
+    auto* Center = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(5, 2));
+    auto* Inner = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(5, 3));
+    auto* Outer = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(5, 4));
+    if (!Caster || !FrostTarget || !Center || !Inner || !Outer) return false;
+    FUnitStatModifier AP; AP.AbilityPower = 100.f;
+    Caster->ApplyUpgrade(TEXT("PresentationTestAP"), AP);
+    auto* Skill = CastChecked<UElementalistSkill>(Caster->GetEquippedSkills()[0]);
+    TestFalse(TEXT("Existing assets retain common presentation by default"), Skill->bUseFormPresentation);
+    Skill->bUseFormPresentation = true;
+    Skill->FrostProjectileSpeed = 300.f;
+    USoundBase* FrostStart = NewObject<USoundWave>(F.World);
+    USoundBase* FrostRelease = NewObject<USoundWave>(F.World);
+    USoundBase* FrostHit = NewObject<USoundWave>(F.World);
+    USoundBase* FireStart = NewObject<USoundWave>(F.World);
+    USoundBase* FireRelease = NewObject<USoundWave>(F.World);
+    USoundBase* FirePreview = NewObject<USoundWave>(F.World);
+    USoundBase* FireArea = NewObject<USoundWave>(F.World);
+    USoundBase* FireHit = NewObject<USoundWave>(F.World);
+    Skill->FrostPresentation.CastStart.Sound = FrostStart;
+    Skill->FrostPresentation.Release.Sound = FrostRelease;
+    Skill->FrostPresentation.Impact.Sound = FrostHit;
+    Skill->FrostPresentation.State.Glow.Strength = 1.f;
+    Skill->FirePresentation.CastStart.Sound = FireStart;
+    Skill->FirePresentation.Release.Sound = FireRelease;
+    Skill->FirePresentation.AreaPreview.Sound = FirePreview;
+    Skill->FirePresentation.AreaImpact.Sound = FireArea;
+    Skill->FirePresentation.Impact.Sound = FireHit;
+    int32 FrostStarts = 0, FrostReleases = 0, FrostHits = 0;
+    int32 FireStarts = 0, FireReleases = 0, PreviewSounds = 0, AreaSounds = 0, FireHits = 0, FireHitSounds = 0;
+    FVector AreaPosition = FVector::ZeroVector;
+    Caster->SkillPresentation->OnCueRequested.AddLambda([&](const FSkillPresentationCue& Cue, const FVector& Position, bool bSound)
+    {
+        if (Cue.Sound == FrostStart) ++FrostStarts;
+        if (Cue.Sound == FrostRelease) ++FrostReleases;
+        if (Cue.Sound == FireStart) ++FireStarts;
+        if (Cue.Sound == FireRelease) ++FireReleases;
+        if (Cue.Sound == FirePreview && bSound) ++PreviewSounds;
+        if (Cue.Sound == FireArea && bSound) { ++AreaSounds; AreaPosition = Position; }
+    });
+    FrostTarget->SkillPresentation->OnCueRequested.AddLambda([&](const FSkillPresentationCue& Cue, const FVector&, bool)
+    { if (Cue.Sound == FrostHit) ++FrostHits; });
+    for (auto* Unit : {Center, Inner, Outer})
+        Unit->SkillPresentation->OnCueRequested.AddLambda([&](const FSkillPresentationCue& Cue, const FVector&, bool bSound)
+        { if (Cue.Sound == FireHit) { ++FireHits; if (bSound) ++FireHitSounds; } });
+    for (auto* Unit : {Caster, FrostTarget, Center, Inner, Outer}) Unit->StartCombat();
+    Caster->CurrentTarget = FrostTarget; Caster->GainMana(45.f);
+    if (!TestTrue(TEXT("Frost cast starts"), Caster->TryCastSkill())) return false;
+    const int32 FrostId = Caster->ActiveActionId;
+    TestTrue(TEXT("Frost releases"), Caster->CommitSkillEffect(FrostId)); Caster->FinishAction(FrostId);
+    Caster->CurrentTarget = Center; Caster->GainMana(100.f);
+    if (!TestTrue(TEXT("Fire cast starts while frost is flying"), Caster->TryCastSkill())) return false;
+    const int32 FireId = Caster->ActiveActionId;
+    Caster->CommitSkillEffect(FireId); Caster->FinishAction(FireId);
+    TestEqual(TEXT("Frost cast cue distinct"), FrostStarts, 1);
+    TestEqual(TEXT("Frost release cue distinct"), FrostReleases, 1);
+    TestEqual(TEXT("Fire cast cue distinct"), FireStarts, 1);
+    TestEqual(TEXT("Fire release cue distinct"), FireReleases, 1);
+    TestEqual(TEXT("Telegraph has one sound across all tiles"), PreviewSounds, 1);
+    // 다음 주문과 BP 기본값이 바뀌어도 이미 진행 중인 두 주문의 연출은 보존한다.
+    Skill->FrostPresentation.Impact.Sound = nullptr;
+    Skill->FirePresentation.AreaImpact.Sound = nullptr;
+    Skill->FirePresentation.Impact.Sound = nullptr;
+    Caster->CurrentTarget = FrostTarget; Caster->GainMana(45.f);
+    TestTrue(TEXT("Next frost cast starts before meteor lands"), Caster->TryCastSkill());
+    FUnitDamageRequest Fatal; Fatal.RawDamage = 100000.f; Fatal.Type = EUnitDamageType::TrueDamage;
+    Caster->ReceiveDamage(Fatal);
+    Caster->Tick(1.5f);
+    TestEqual(TEXT("Reserved fire impact survives next form and owner death"), AreaSounds, 1);
+    TestTrue(TEXT("Meteor visual is centered on selected target tile"), AreaPosition.Equals(Center->CurrentTile->GetSurfaceLocation()));
+    TestEqual(TEXT("Each affected target receives its fire cue"), FireHits, 3);
+    TestEqual(TEXT("Area sound suppresses per-target explosion sounds"), FireHitSounds, 0);
+    Caster->Tick(1.f);
+    TestEqual(TEXT("Earlier frost projectile retains original frost cue"), FrostHits, 1);
+    TestEqual(TEXT("Frost slow keeps its own visual state"), FrostTarget->SkillPresentation->GetActiveStateVisualCount(), 1);
+    FrostTarget->Tick(3.1f);
+    TestEqual(TEXT("Slow expiry clears visual after caster death"), FrostTarget->SkillPresentation->GetActiveStateVisualCount(), 0);
+    Caster->StopCombat();
+    TestTrue(TEXT("Combat cleanup removes action presentation snapshots"),
+        &Skill->GetActionPresentation(FrostId) == &Skill->Presentation);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBlackfeatherArrowRainTest, "ProjectA.Unit.BlackfeatherArrowRain.FixedTileImpact",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FBlackfeatherArrowRainTest::RunTest(const FString& Parameters)

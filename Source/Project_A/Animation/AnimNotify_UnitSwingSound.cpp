@@ -21,6 +21,7 @@ void UAnimNotify_UnitSwingSound::Notify(USkeletalMeshComponent* MeshComp, UAnimS
     if (!IsValid(Unit) || MeshComp != Unit->Body || !Unit->bInCombat || !Unit->IsAlive()
         || Unit->ActionState != EUnitActionState::BasicAttack) return;
 
+    if (Unit->ShouldSuppressBasicAttackSwingSound()) return;
     USoundBase* Sound = Unit->Definition.BasicAttack.SwingSound;
     if (!IsValid(Sound)) Sound = DefaultSound;
     if (!IsValid(Sound) || !FMath::IsFinite(VolumeMultiplier) || VolumeMultiplier <= 0.f

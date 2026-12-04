@@ -13,35 +13,42 @@ namespace
 
 void UUnitSkillBase::PresentCastStart()
 {
-    if (IsValid(OwnerUnit) && OwnerUnit->bInCombat && OwnerUnit->IsAlive() && OwnerUnit->SkillPresentation) OwnerUnit->SkillPresentation->Play(Presentation.CastStart);
+    if (IsValid(OwnerUnit) && OwnerUnit->bInCombat && OwnerUnit->IsAlive() && OwnerUnit->SkillPresentation)
+    {
+        const FUnitSkillPresentation Style = GetActionPresentation(OwnerUnit->ActiveActionId);
+        OwnerUnit->SkillPresentation->Play(Style.CastStart);
+    }
 }
 
 void UUnitSkillBase::PresentRelease(int32 ActionId)
 {
     if (!IsValid(OwnerUnit) || !OwnerUnit->bInCombat || !OwnerUnit->SkillPresentation || PresentedReleases.Contains(ActionId)) return;
-    PresentedReleases.Add(ActionId); OwnerUnit->SkillPresentation->Play(Presentation.Release);
+    const FUnitSkillPresentation Style = GetActionPresentation(ActionId);
+    PresentedReleases.Add(ActionId); OwnerUnit->SkillPresentation->Play(Style.Release);
 }
 
 void UUnitSkillBase::PresentImpact(ABattleUnitBase* Target, int32 ActionId)
 {
     if (!IsValid(Target) || !Target->SkillPresentation || PresentedImpacts.Contains(TargetActionKey(Target, ActionId))) return;
     PresentedImpacts.Add(TargetActionKey(Target, ActionId));
+    const FUnitSkillPresentation Style = GetActionPresentation(ActionId);
     const bool bSound = !AreaImpactSounds.Contains(ActionId)
-        && (!Presentation.bImpactSoundOncePerAction || !ImpactSounds.Contains(ActionId));
+        && (!Style.bImpactSoundOncePerAction || !ImpactSounds.Contains(ActionId));
     if (bSound) ImpactSounds.Add(ActionId);
-    Target->SkillPresentation->Play(Presentation.Impact, bSound);
+    Target->SkillPresentation->Play(Style.Impact, bSound);
 }
 
 void UUnitSkillBase::PresentState(ABattleUnitBase* Target, FName EffectId, ESkillVisualState Kind, int32 ActionId)
 {
     if (!IsValid(Target) || !Target->SkillPresentation || !Target->HasSkillPresentationState(EffectId, Kind, this)) return;
-    Target->SkillPresentation->Track(EffectId, Kind, this, Presentation.State);
+    const FUnitSkillPresentation Style = GetActionPresentation(ActionId);
+    Target->SkillPresentation->Track(EffectId, Kind, this, Style.State);
     const uint64 Key = TargetActionKey(Target, ActionId);
     if (PresentedApplications.Contains(Key)) return;
     PresentedApplications.Add(Key);
-    const bool bSound = !Presentation.bAppliedSoundOncePerAction || !AppliedSounds.Contains(ActionId);
+    const bool bSound = !Style.bAppliedSoundOncePerAction || !AppliedSounds.Contains(ActionId);
     if (bSound) AppliedSounds.Add(ActionId);
-    Target->SkillPresentation->Play(Presentation.Applied, bSound);
+    Target->SkillPresentation->Play(Style.Applied, bSound);
 }
 
 void UUnitSkillBase::PresentHealing(ABattleUnitBase* Target, float Actual, bool bSound)
@@ -70,7 +77,8 @@ void UUnitSkillBase::PresentMovement(const FVector& From, const FVector& To, boo
 UNiagaraComponent* UUnitSkillBase::CreateAreaPreview(const FVector& Position, float Delay, bool bSound)
 {
     if (!IsValid(OwnerUnit) || !OwnerUnit->SkillPresentation) return nullptr;
-    UNiagaraComponent* Effect = OwnerUnit->SkillPresentation->PlayAt(Presentation.AreaPreview, Position, FRotator::ZeroRotator, bSound, false);
+    const FUnitSkillPresentation Style = GetActionPresentation(OwnerUnit->ActiveActionId);
+    UNiagaraComponent* Effect = OwnerUnit->SkillPresentation->PlayAt(Style.AreaPreview, Position, FRotator::ZeroRotator, bSound, false);
     if (Effect) Effect->SetVariableFloat(TEXT("User.Duration"), Delay);
     return Effect;
 }
@@ -80,6 +88,7 @@ void UUnitSkillBase::PresentAreaImpact(const FVector& Position, int32 ActionId, 
     if (!IsValid(OwnerUnit) || !OwnerUnit->SkillPresentation || PresentedAreas.Contains(ActionId)) return;
     PresentedAreas.Add(ActionId);
     // 중앙에서 한 번 재생한 뒤 대상마다 충격음을 겹쳐 재생하지 않는다.
-    if (Presentation.AreaImpact.Sound && Presentation.AreaImpact.Volume > 0.f) AreaImpactSounds.Add(ActionId);
-    OwnerUnit->SkillPresentation->PlayAt(Presentation.AreaImpact, Position, Direction);
+    const FUnitSkillPresentation Style = GetActionPresentation(ActionId);
+    if (Style.AreaImpact.Sound && Style.AreaImpact.Volume > 0.f) AreaImpactSounds.Add(ActionId);
+    OwnerUnit->SkillPresentation->PlayAt(Style.AreaImpact, Position, Direction);
 }

@@ -20,6 +20,7 @@ void UElementalistSkill::RefreshCastSettings()
 
 void UElementalistSkill::ResetRuntime()
 {
+    ActionPresentations.Reset();
     NextForm = CastingForm = EElementalForm::Frost;
     MeteorCenter.Reset();
     RefreshCastSettings();
@@ -100,6 +101,8 @@ ABattleUnitBase* UElementalistSkill::SelectTarget_Implementation() const
 void UElementalistSkill::PrepareCast(ABattleUnitBase* Target, int32 ActionId)
 {
     CastingForm = NextForm;
+    ActionPresentations.Add(ActionId, bUseFormPresentation
+        ? (CastingForm == EElementalForm::Fire ? FirePresentation : FrostPresentation) : Presentation);
     MeteorCenter = CastingForm == EElementalForm::Fire && IsValid(Target) ? Target->CurrentTile.Get() : nullptr;
 }
 
@@ -128,6 +131,13 @@ void UElementalistSkill::Execute_Implementation(ABattleUnitBase* Target, int32 A
         return;
     }
     // 유성은 BeginCast에서 이미 한 번 예약했다. 모션 종료/중복 Notify로 다시 예약하지 않는다.
+    PresentRelease(ActionId);
+}
+
+const FUnitSkillPresentation& UElementalistSkill::GetActionPresentation(int32 ActionId) const
+{
+    if (const FUnitSkillPresentation* Style = ActionPresentations.Find(ActionId)) return *Style;
+    return Super::GetActionPresentation(ActionId);
 }
 
 void UElementalistSkill::QueueMeteorAtCastStart(int32 ActionId)
@@ -147,5 +157,5 @@ void UElementalistSkill::QueueMeteorAtCastStart(int32 ActionId)
         Scales.Add(Distance == 0 ? 1.f : (Distance == 1 ? MeteorInnerScale : MeteorOuterScale));
     }
     const float Delay = AtLeast(MeteorDelay, 0.01f, 1.5f);
-    if (OwnerUnit->QueueTileImpact(this, Tiles, Delay, ActionId, Scales)) OnMeteorTelegraph(Center, Tiles, Delay);
+    if (OwnerUnit->QueueTileImpact(this, Tiles, Delay, ActionId, Scales, Center)) OnMeteorTelegraph(Center, Tiles, Delay);
 }
