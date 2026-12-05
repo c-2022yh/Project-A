@@ -7,6 +7,7 @@
 
 class AShopTransactionManager;
 class UShopOdds;
+class UDataTable;
 
 UCLASS(Blueprintable)
 class PROJECT_A_API AShopManager : public AActor
@@ -15,6 +16,9 @@ class PROJECT_A_API AShopManager : public AActor
 
 public:
     AShopManager();
+
+    // DT의 적 전용 행을 제거하고, 후보 목록이 비어 있으면 허용된 행으로 채운다.
+    void ConfigureCatalogFromUnits(const UDataTable* Table);
 
     static constexpr int32 ShopSlots = 5;
     static constexpr int32 RerollCost = 2;
@@ -38,10 +42,10 @@ public:
     UPROPERTY(EditDefaultsOnly, Category="Shop|Economy", meta=(ClampMin="0", ClampMax="1"))
     float BonusKillGoldChance = 0;
 
-    UPROPERTY(EditDefaultsOnly, Category="Shop|Economy", meta=(ClampMin="0"))
+    UPROPERTY(EditDefaultsOnly, Category="Shop|Economy", meta=(ClampMin="0",ToolTip="1성 기본 판매가(기본 가격)에 곱할 배율. 1이면 기본 판매가 전액을 지급한다."))
     float OneStarRefundRate = 1;
 
-    UPROPERTY(EditDefaultsOnly, Category="Shop|Economy", meta=(ClampMin="0"))
+    UPROPERTY(EditDefaultsOnly, Category="Shop|Economy", meta=(ClampMin="0",ToolTip="2성 기본 판매가에 곱할 배율. 기본가는 1코스트=3, 그 외=기본 가격 x3 -1. 배율 1이면 3/5/8/11/14골드."))
     float TwoStarRefundRate = 1;
 
     UPROPERTY(EditDefaultsOnly, Category="Shop|Rewards")
@@ -77,7 +81,7 @@ public:
     TMap<int32, FShopRoundOdds> UnifiedRoundOdds;
 
     bool IsRewardValid(const FRewardOffer& Reward, TFunctionRef<bool(FName)> IsItemValid,
-        const TArray<FName>& RandomItemIds = {}) const;
+        const FRandomItemRewardPools& RandomItemPools = {}) const;
 
 private:
     friend class AShopTransactionManager;
@@ -101,13 +105,13 @@ private:
     ETransactionResult Reroll(int32 Round);
     void SetShopLock(bool bLocked);
     bool CreditRoundGold(int32 Round, int32 Amount);
-    bool OpenRewards(int32 Round, TFunctionRef<bool(FName)> IsItemValid, const TArray<FName>& RandomItemIds);
+    bool OpenRewards(int32 Round, TFunctionRef<bool(FName)> IsItemValid, const FRandomItemRewardPools& RandomItemPools);
     bool GetReward(int32 Round, int32 Slot, int32 Revision, FRewardOffer& Reward) const;
     void CommitReward();
     void AddGold(int64 Amount);
     bool GenerateOffers(int32 Round, TArray<FShopOffer>& NewOffers) const;
     bool GenerateRewards(TArray<FRewardOffer>& NewRewards, TFunctionRef<bool(FName)> IsItemValid,
-        const TArray<FName>& RandomItemIds) const;
+        const FRandomItemRewardPools& RandomItemPools) const;
     TArray<FShopOffer> GetRandomRewardCandidates(int32 Cost) const;
     void CommitPurchase(int32 Slot, int32 Cost);
     void CreditSale(const FRosterUnit& Unit);

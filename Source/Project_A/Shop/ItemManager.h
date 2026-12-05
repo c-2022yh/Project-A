@@ -29,6 +29,7 @@ public:
 
     // 랜덤 보상은 처치 드롭 체크와 무관하게 유효한 DT_Items 전체 행을 사용한다.
     TArray<FName> GetRandomRewardCandidates() const;
+    FRandomItemRewardPools GetRandomRewardPools() const;
 
 private:
     friend class AShopTransactionManager;
@@ -41,5 +42,6 @@ private:
     ETransactionResult PlanEquipmentChange(TArray<FName>& Proposed, TArray<FName>& Equipment,
         FName ItemId, TOptional<int32> UnequipSlot) const;
     bool GrantItem(FName Id);
+    bool GrantItems(const TArray<FName>& Ids);
     void TryGrantKillDrop();
 };

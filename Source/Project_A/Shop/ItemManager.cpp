@@ -35,11 +35,32 @@ TArray<FName> AItemManager::GetRandomRewardCandidates() const
     return Candidates;
 }
 
+FRandomItemRewardPools AItemManager::GetRandomRewardPools() const
+{
+    FRandomItemRewardPools Pools;
+    for(FName Id:GetRandomRewardCandidates())
+    {
+        FItemDefinition Item;
+        if(GetItem(Id,Item))Pools.FindOrAdd(Item.Rarity).Add(Id);
+    }
+    return Pools;
+}
+
 bool AItemManager::GrantItem(FName Id)
 {
-    FItemDefinition Item;
-    if (!GetItem(Id, Item)) return false;
-    Inventory.Add(Id);
+    return GrantItems({Id});
+}
+
+bool AItemManager::GrantItems(const TArray<FName>& Ids)
+{
+    if(Ids.IsEmpty())return false;
+    for(FName Id:Ids)
+    {
+        FItemDefinition Item;
+        if(!GetItem(Id,Item))return false;
+    }
+    // 모든 항목이 유효할 때 한 번에 넣어 부분 수령과 재시도 시 중복 지급을 방지한다.
+    Inventory.Append(Ids);
     return true;
 }
 

@@ -1,4 +1,5 @@
 #include "AutoBattleHUD.h"
+#include "UI/BattleHUDSubsystem.h"
 #include "AutoBattleGameMode.h"
 #include "AutoBattlePlayerController.h"
 #include "Engine/Canvas.h"
@@ -7,6 +8,7 @@
 void AAutoBattleHUD::DrawHUD()
 {
     Super::DrawHUD();
+    if(const auto* UI=GetWorld()->GetSubsystem<UBattleHUDSubsystem>();UI&&UI->IsActive())return;
     if (!Canvas || !PlayerOwner) return;
     const AAutoBattleGameMode* Mode = Cast<AAutoBattleGameMode>(UGameplayStatics::GetGameMode(this));
     if (!Mode) return;

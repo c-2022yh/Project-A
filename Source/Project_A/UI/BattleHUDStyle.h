@@ -5,6 +5,7 @@
 #include "BattleHUDStyle.generated.h"
 
 class UTexture2D;
+class USoundBase;
 
 // Data Asset을 만들고 컨트롤러의 Battle HUD Style에 지정하면 재빌드 없이 외형을 조절한다.
 UCLASS(BlueprintType)
@@ -12,12 +13,16 @@ class PROJECT_A_API UBattleHUDStyle : public UDataAsset
 {
     GENERATED_BODY()
 public:
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Audio", meta=(ToolTip="버튼/카드에 마우스가 들어갈 때 한 번 재생한다. 비워두면 무음.")) TObjectPtr<USoundBase> HoverSound = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Audio", meta=(ToolTip="활성화된 UI 항목을 왼쪽 클릭할 때 재생한다. 비워두면 무음.")) TObjectPtr<USoundBase> ClickSound = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Audio", meta=(ClampMin="0",ClampMax="1")) float UISoundVolume = .7f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D ReferenceSize = FVector2D(1920, 1080);
-    // 기존 WBP_BattleHUD의 왼쪽 위 준비 시간/전투 시작 버튼 아래에 둔다.
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InventoryPosition = FVector2D(24, 440);
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InventorySize = FVector2D(100, 340);
+    // 전투 시작과 아이템 보관함을 하나의 왼쪽 패널에 배치한다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InventoryPosition = FVector2D(24, 24);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InventorySize = FVector2D(160, 760);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") bool bInventoryFillHeight = true;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D MeterSize = FVector2D(350, 530);
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D MeterMargin = FVector2D(24, 90);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D MeterMargin = FVector2D(24, 24);
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop", meta=(ToolTip="켜면 상점이 실제 화면 좌우를 채운다. 해제하면 Shop Size X를 사용한다.")) bool bShopFillScreenWidth = true;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop", meta=(ClampMin="0", ToolTip="화면 전체 너비 모드에서 상점 좌우 여백.")) float ShopSideMargin = 0.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop", meta=(ToolTip="상점 크기. 전체 너비 모드에서는 Y(높이)만 사용한다.")) FVector2D ShopSize = FVector2D(1920, 240);
@@ -27,7 +32,9 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop") FVector2D ShopLockPosition = FVector2D(16, 134);
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop") FVector2D ShopLockSize = FVector2D(172, 48);
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Shop", meta=(ClampMin="0", ToolTip="유닛 카드가 시작되는 X 위치. 왼쪽 버튼 자리만큼 확보한다. 보상 카드는 전체 너비를 쓴다.")) float ShopCardsLeft = 204.f;
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InfoSize = FVector2D(340, 520);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InfoSize = FVector2D(480, 600);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Unit Info", meta=(ClampMin="48",ClampMax="220",ToolTip="장착 아이템 한 칸 크기. 정보창 너비도 세 칸에 맞춰 자동 확보한다.")) float EquippedItemSize = 128.f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Style") FLinearColor IncreasedStat = FLinearColor(.12f,.65f,1.f,1.f);
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") float TooltipWidth = 350.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Style") FSlateFontInfo Font;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Style") FLinearColor Background = FLinearColor(0.018f, 0.026f, 0.048f, 0.97f);

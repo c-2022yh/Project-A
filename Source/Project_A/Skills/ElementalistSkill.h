@@ -65,6 +65,7 @@ public:
 
     virtual FUnitSkillDefinition BuildSettings() const override;
     virtual const FUnitSkillPresentation& GetActionPresentation(int32 ActionId) const override;
+    virtual bool UsesCenteredAreaPreview() const override { return true; }
     virtual void RefreshCastSettings() override;
     virtual void ResetRuntime() override;
     virtual void ModifyMaxMana(float& MaxMana) const override;

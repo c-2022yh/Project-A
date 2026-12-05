@@ -11,8 +11,8 @@ class AShopTransactionManager;
 class ABattleUnitBase;
 struct FUnitDefinition;
 
-enum class EBattleHUDRegion : uint8 { Inventory, Meter, Info, Shop, Tooltip };
-enum class EBattleHUDAction : uint8 { None, Buy, Reroll, Lock, Reward, CloseInfo, Item, Skill, Damage };
+enum class EBattleHUDRegion : uint8 { Inventory, Meter, Info, Shop, Tooltip, Result };
+enum class EBattleHUDAction : uint8 { None, Buy, Reroll, Lock, Reward, CloseInfo, Item, Skill, Damage, StartCombat, Restart };
 struct FBattleHUDHit
 {
     EBattleHUDRegion Region = EBattleHUDRegion::Shop;
@@ -80,8 +80,8 @@ private:
     UPROPERTY(Transient) TArray<FBattleDamageEntry> DamageRows;
     mutable TArray<FBattleHUDHit> Hits;
     TWeakObjectPtr<ABattleUnitBase> LastInspected;
-    FSlateRect RegionRects[5];
-    bool RegionVisible[5] = {};
+    FSlateRect RegionRects[6];
+    bool RegionVisible[6] = {};
     FVector2D RootSize = FVector2D(1920,1080);
     FVector2D DesignOrigin = FVector2D::ZeroVector;
     float DesignScale = 1.f;
@@ -116,4 +116,5 @@ private:
     int32 PaintInfo(const FGeometry&, FSlateWindowElementList&, int32) const;
     int32 PaintShop(const FGeometry&, FSlateWindowElementList&, int32) const;
     int32 PaintTooltip(const FGeometry&, FSlateWindowElementList&, int32) const;
+    int32 PaintResult(const FGeometry&, FSlateWindowElementList&, int32) const;
 };

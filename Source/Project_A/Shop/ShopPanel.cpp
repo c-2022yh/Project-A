@@ -431,7 +431,8 @@ void UShopPanel::DrawRewards(AHUD& HUD, const AShopTransactionManager& Manager)
         const bool bItem = Reward.Kind == ERewardKind::Item;
         const bool bRandomUnit = Reward.Kind == ERewardKind::RandomUnit;
         const FString Label = Reward.Kind == ERewardKind::Gold ? FString::Printf(TEXT("+%d G"), Reward.GoldAmount)
-            : Reward.Kind == ERewardKind::RandomItem ? TEXT("랜덤 아이템")
+            : Reward.Kind == ERewardKind::RandomItemPair ? (Reward.ItemRarity==EItemRarity::Rare?TEXT("희귀 랜덤 아이템 x2"):TEXT("일반 랜덤 아이템 x2"))
+            : Reward.Kind == ERewardKind::RandomItem ? (Reward.ItemRarity==EItemRarity::Rare?TEXT("랜덤 희귀 아이템"):TEXT("랜덤 일반 아이템"))
             : bItem ? ItemLabel(*Manager.Items, Reward.DefinitionId)
             : bRandomUnit ? FString::Printf(TEXT("랜덤 %d코스트 %d성 유닛"), Reward.UnitCost, Reward.Stars)
             : FString::Printf(TEXT("%s %d*"), *UnitLabel(*Manager.Shop, Reward.DefinitionId), Reward.Stars);
@@ -457,7 +458,8 @@ void UShopPanel::DrawRewards(AHUD& HUD, const AShopTransactionManager& Manager)
                 Button.Position.X + 26, Button.Position.Y + 9, 0.8f);
         }
         const FString Detail = HasItem
-            ? Item.Description.ToString() : Reward.Kind == ERewardKind::RandomItem ? TEXT("무작위 아이템 1개")
+            ? Item.Description.ToString() : Reward.Kind==ERewardKind::RandomItemPair?TEXT("선택 후 2개 공개 (중복 가능)")
+            : Reward.Kind == ERewardKind::RandomItem ? TEXT("무작위 아이템 1개")
             : Reward.Kind == ERewardKind::Gold ? TEXT("Gold") : TEXT("Unit");
         DrawText(HUD, Detail.Left(bCompact ? 13 : 24), Muted, CardX + 4,
             Y + (bCompact ? 70.f : 86.f) + FeedbackHeight, 0.8f);

@@ -98,7 +98,7 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
     auto* PC=F.World->SpawnActor<AAutoBattlePlayerController>();auto* Player=NewObject<ULocalPlayer>(GEngine);PC->SetPlayer(Player);
     auto* HUD=CreateWidget<UBattleHUDWidget>(PC);if(!TestNotNull(TEXT("Native widget without BP class"),HUD))return false;
     HUD->Style=NewObject<UBattleHUDStyle>(HUD);const auto Widget=HUD->TakeWidget();HUD->Layout();
-    TestEqual(TEXT("Five native interactive regions built"),HUD->Panels.Num(),5);
+    TestEqual(TEXT("Six native interactive regions built"),HUD->Panels.Num(),6);
     for(const FVector2D Size:{FVector2D(1920,1080),FVector2D(1280,760),FVector2D(2560,1080)})
     {
         HUD->RootSize=Size;HUD->Layout();const auto& Rect=HUD->RegionRects[3];
@@ -157,7 +157,7 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
             const FString Path=FPaths::ProjectSavedDir()/TEXT("NativeBattleUI")/Filename;
             TestTrue(TEXT("Native HUD rendered to review image"),FFileHelper::SaveArrayToFile(PNG,*Path));
             if(Pixels.Num()==1920*1080)TestTrue(TEXT("Panel preserves dark tint in actual renderer"),Pixels[710*1920+32].R<150);
-            const int32 TitleTop=FMath::RoundToInt(HUD->RegionRects[0].Top)+14;
+            const int32 TitleTop=FMath::RoundToInt(HUD->RegionRects[0].Top)+103;
             int32 WhitePixels=0;for(int32 Y=TitleTop;Y<TitleTop+32;++Y)for(int32 X=37;X<110;++X)if(Pixels.IsValidIndex(Y*1920+X)&&Pixels[Y*1920+X].R>190&&Pixels[Y*1920+X].G>190)++WhitePixels;
             TestTrue(TEXT("Localized title actually renders visible glyphs"),WhitePixels>20);
         };
@@ -189,6 +189,41 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
         BeginCleanup(Renderer);
     }
     HUD->RemoveFromParent();
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FScreenHeadSelectionTest,"ProjectA.UI.ScreenHeadSelection",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FScreenHeadSelectionTest::RunTest(const FString& Parameters)
+{
+    const FBox2D Body(FVector2D(100,100),FVector2D(160,220));
+    const FVector2D Padding(20,28),Offset(0,-12);
+    TestTrue(TEXT("Click just above large head selects unit"),AAutoBattlePlayerController::ScreenSelectionScore(FVector2D(130,70),Body,Padding,Offset)>=0);
+    TestTrue(TEXT("Click beside body selects unit"),AAutoBattlePlayerController::ScreenSelectionScore(FVector2D(85,150),Body,Padding,Offset)>=0);
+    TestTrue(TEXT("Distant empty board stays unselected"),AAutoBattlePlayerController::ScreenSelectionScore(FVector2D(50,50),Body,Padding,Offset)<0);
+    TestTrue(TEXT("Closest overlapping body wins"),AAutoBattlePlayerController::ScreenSelectionScore(FVector2D(132,150),Body,Padding,Offset)
+        <AAutoBattlePlayerController::ScreenSelectionScore(FVector2D(132,150),FBox2D(FVector2D(150,100),FVector2D(210,220)),Padding,Offset));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLiveUnitInfoStatsTest,"ProjectA.UI.LiveUnitInfoStats",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FLiveUnitInfoStatsTest::RunTest(const FString& Parameters)
+{
+    NativeBattleUITests::FFixture F;
+    auto* Unit=F.Unit(TEXT("Info"),EBattleTeam::Player,0);
+    if(!TestNotNull(TEXT("Unit"),Unit))return false;
+    Unit->SetStarLevel(2);
+    const FUnitStats Base=BattleUIData::BaseStatsForDisplay(Unit);
+    TestEqual(TEXT("Two-star AD is baseline rather than an item increase"),Unit->FinalStats.AttackDamage,Base.AttackDamage);
+    FUnitStatModifier Gear;Gear.Armor=30;
+    TestTrue(TEXT("Equip armor"),Unit->ApplyUpgrade(TEXT("InfoGear"),Gear));
+    TestEqual(TEXT("Info reads equipment in final armor"),Unit->FinalStats.Armor,Base.Armor+30);
+    Unit->StartCombat();
+    FUnitStatModifier Buff;Buff.AttackSpeedBonus=.5f;
+    TestTrue(TEXT("Apply temporary ally buff"),Unit->AddModifier(TEXT("InfoBuff"),Buff,.1f));
+    TestTrue(TEXT("Live speed increase visible against baseline"),Unit->FinalStats.AttackSpeed>Base.AttackSpeed);
+    Unit->Tick(.2f);
+    TestEqual(TEXT("Expired buff restores current displayed speed"),Unit->FinalStats.AttackSpeed,Base.AttackSpeed);
+    TestEqual(TEXT("Equipment bonus remains after buff expiry"),Unit->FinalStats.Armor,Base.Armor+30);
+    Unit->StopCombat();
     return true;
 }
 #endif

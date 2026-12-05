@@ -202,7 +202,7 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     Board->bReject = true;
     const int32 GoldBeforeSale = Shop->GetGold();
     TestTrue(TEXT("UI can quote preparation board sale"), Transactions->GetSellQuote(Kept, SellQuote));
-    TestEqual(TEXT("UI quote uses authoritative refund"), SellQuote, 1);
+    TestEqual(TEXT("UI quote uses authoritative refund"), SellQuote, 3);
     TestEqual(TEXT("Rejected sale"), Transactions->RequestSell(Kept), ETransactionResult::ChangeRejected);
     TestEqual(TEXT("Rejected sale keeps gold"), Shop->GetGold(), GoldBeforeSale);
     TestEqual(TEXT("Rejected sale returns no equipment"), Items->GetInventory().Num(), 0);
@@ -219,9 +219,9 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Sold unit can no longer be quoted"), Transactions->GetSellQuote(Kept, SellQuote));
     TestEqual(TEXT("Board sale returns equipment"), Items->GetInventory().Num(), 2);
     TestEqual(TEXT("Board sale frees tile"), Roster->FindOccupant(Front), FGuid());
-    TestEqual(TEXT("Successful refund once"), Shop->GetGold(), GoldBeforeSale + 1);
+    TestEqual(TEXT("Successful refund once"), Shop->GetGold(), GoldBeforeSale + 3);
     TestEqual(TEXT("Successful reroll"), Transactions->RequestReroll(), ETransactionResult::Success);
-    TestEqual(TEXT("Reroll costs exactly two"), Shop->GetGold(), GoldBeforeSale - 1);
+    TestEqual(TEXT("Reroll costs exactly two"), Shop->GetGold(), GoldBeforeSale + 1);
     TestEqual(TEXT("Old shop display rejected"), Transactions->RequestBuy(0, Revision), ETransactionResult::InvalidSelection);
     if (!TestTrue(TEXT("Fresh zero-gold match"), StartMatch(0))) return false;
     TestTrue(TEXT("Zero gold preparation"), Prepare(1, 2));
@@ -408,13 +408,18 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     if (!TestTrue(TEXT("Random rewards open without a DefinitionId"), Transactions->OpenRewards())) return false;
     const TArray<FRewardOffer> RandomRewards = Shop->GetRewards();
     int32 RandomTwoStarSlot = INDEX_NONE;
+    int32 RevealedUnits = 0;
     for (int32 Slot = 0; Slot < RandomRewards.Num(); ++Slot)
     {
         const FRewardOffer& Reward = RandomRewards[Slot];
-        if (Reward.Kind != ERewardKind::RandomUnit) continue;
+        TestTrue(TEXT("Generated cards reveal their unit instead of RandomUnit"), Reward.Kind != ERewardKind::RandomUnit);
+        if (Reward.Kind != ERewardKind::Unit) continue;
+        ++RevealedUnits;
         TestEqual(TEXT("Random unit matches requested cost"), Shop->GetOfferDefinition(Reward.DefinitionId).Cost, Reward.UnitCost);
         if (Reward.Stars == 2) RandomTwoStarSlot = Slot;
     }
+    TestEqual(TEXT("Both random unit choices become concrete unit cards"), RevealedUnits, 2);
+    TestTrue(TEXT("Source pool remains random for future reward screens"), Shop->RewardPool[0].Kind == ERewardKind::RandomUnit);
     if (!TestTrue(TEXT("Two-star random card exists"), RandomTwoStarSlot != INDEX_NONE)) return false;
     TestFalse(TEXT("Opening an existing reward does not reroll it"), Transactions->OpenRewards());
     TestEqual(TEXT("Resolved random unit stays fixed"), Shop->GetRewards()[RandomTwoStarSlot].DefinitionId,
@@ -425,6 +430,7 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     if (!TestEqual(TEXT("One random reward unit granted"), GrantedUnits.Num(), 1)) return false;
     TestEqual(TEXT("Random reward preserves requested stars"), GrantedUnits[0].Stars, 2);
     TestEqual(TEXT("Random reward uses selected definition"), GrantedUnits[0].UnitId, UnitType);
+    TestEqual(TEXT("Granted unit matches the revealed card"), GrantedUnits[0].UnitId, RandomRewards[RandomTwoStarSlot].DefinitionId);
     TestEqual(TEXT("Random reward cannot be received twice"), Transactions->RequestReward(RandomTwoStarSlot, RandomRevision), ETransactionResult::InvalidSelection);
 
     if (!TestTrue(TEXT("Fresh match for random item rewards"), StartMatch(20))) return false;
@@ -445,9 +451,11 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     if (!TestTrue(TEXT("Open random item without DefinitionId"), Transactions->OpenRewards())) return false;
     const TArray<FRewardOffer> ItemRewards = Shop->GetRewards();
     const int32 RandomItemSlot = ItemRewards.IndexOfByPredicate([](const FRewardOffer& Reward)
-        { return Reward.Kind == ERewardKind::RandomItem; });
+        { return Reward.Kind == ERewardKind::Item && Reward.DefinitionId == FName(TEXT("Armor")); });
     if (!TestTrue(TEXT("Random item card exists"), RandomItemSlot != INDEX_NONE)) return false;
     TestEqual(TEXT("Random item resolves to a DT row"), ItemRewards[RandomItemSlot].DefinitionId, ItemId);
+    TestTrue(TEXT("Generated item card reveals concrete item"), ItemRewards[RandomItemSlot].Kind == ERewardKind::Item);
+    TestTrue(TEXT("Source item reward pool remains random"), Shop->RewardPool[0].Kind == ERewardKind::RandomItem);
     TestFalse(TEXT("Reopening does not reroll random item"), Transactions->OpenRewards());
     TestEqual(TEXT("Random item result stays fixed"), Shop->GetRewards()[RandomItemSlot].DefinitionId, ItemId);
     const int32 RandomItemRevision = Shop->GetRewardRevision();
@@ -455,6 +463,99 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     if (!TestEqual(TEXT("Random item grants exactly one inventory entry"), Items->GetInventory().Num(), 1)) return false;
     TestEqual(TEXT("Inventory contains resolved item"), Items->GetInventory()[0], ItemId);
     TestEqual(TEXT("Random item cannot be received twice"), Transactions->RequestReward(RandomItemSlot, RandomItemRevision), ETransactionResult::InvalidSelection);
+
+    // 일반/희귀 후보가 함께 있어도 요청한 등급만 카드로 공개하고 그대로 지급한다.
+    if(!TestTrue(TEXT("Fresh match for item rarities"),StartMatch(20)))return false;
+    FItemDefinition RareItem;RareItem.Rarity=EItemRarity::Rare;RareItem.Bonuses.Armor=40;RareItem.bCanDropOnKill=false;
+    const FName RareId(TEXT("RareArmor"));Items->ItemDefinitions->AddRow(RareId,RareItem);
+    const auto RarityPools=Items->GetRandomRewardPools();
+    TestTrue(TEXT("Common pool contains common armor"),RarityPools.FindChecked(EItemRarity::Common).Contains(ItemId));
+    TestFalse(TEXT("Rare armor excluded from common pool"),RarityPools.FindChecked(EItemRarity::Common).Contains(RareId));
+    TestTrue(TEXT("Rare reward ignores kill-drop exclusion"),RarityPools.FindChecked(EItemRarity::Rare).Contains(RareId));
+    FRewardOffer CommonRandom;CommonRandom.Kind=ERewardKind::RandomItem;
+    FRewardOffer RareRandom=CommonRandom;RareRandom.ItemRarity=EItemRarity::Rare;
+    const FRandomItemRewardPools OnlyCommon={{EItemRarity::Common,{ItemId}}};
+    TestFalse(TEXT("Missing rare pool never falls back to common"),Shop->IsRewardValid(RareRandom,[](FName){return true;},OnlyCommon));
+    Shop->RewardPool={CommonRandom,RareRandom,{ERewardKind::Unit,UnitType,1,1},{ERewardKind::Gold,NAME_None,1,1,10}};
+    FRewardOffer DisabledPair=CommonRandom;DisabledPair.Kind=ERewardKind::RandomItemPair;DisabledPair.Weight=0;
+    Shop->RewardPool.Add(DisabledPair);
+    TestTrue(TEXT("Prepare rarity match"),Prepare(1,2));Mode->Match={EShopPhase::RewardSelection,1,2};
+    if(!TestTrue(TEXT("Common and rare rewards open together"),Transactions->OpenRewards()))return false;
+    const auto RarityCards=Shop->GetRewards();int32 RareSlot=INDEX_NONE,ItemCards=0;
+    for(int32 Slot=0;Slot<RarityCards.Num();++Slot)
+    {
+        const auto& Card=RarityCards[Slot];
+        TestTrue(TEXT("Zero-weight pair is excluded from choices"),Card.Kind!=ERewardKind::RandomItemPair);
+        if(Card.Kind!=ERewardKind::Item&&Card.Kind!=ERewardKind::RandomItem)continue;
+        ++ItemCards;FItemDefinition Resolved;
+        TestTrue(TEXT("Resolved item exists"),Items->GetItem(Card.DefinitionId,Resolved));
+        TestTrue(TEXT("Resolved item has requested rarity"),Resolved.Rarity==Card.ItemRarity);
+        TestTrue(TEXT("Common single revealed; rare single hidden"),Card.Kind==(Card.ItemRarity==EItemRarity::Rare?ERewardKind::RandomItem:ERewardKind::Item));
+        if(Card.ItemRarity==EItemRarity::Rare)RareSlot=Slot;
+    }
+    TestEqual(TEXT("Both rarity cards created"),ItemCards,2);
+    if(!TestTrue(TEXT("Rare item card exists"),RareSlot!=INDEX_NONE))return false;
+    TestFalse(TEXT("Rarity selection stays fixed while screen is open"),Transactions->OpenRewards());
+    TestEqual(TEXT("Hidden rare single keeps its fixed result"),Shop->GetRewards()[RareSlot].DefinitionId,RarityCards[RareSlot].DefinitionId);
+    TestEqual(TEXT("Rare revealed card grants successfully"),Transactions->RequestReward(RareSlot,Shop->GetRewardRevision()),ETransactionResult::Success);
+    if(!TestEqual(TEXT("Received exactly the displayed rare item"),Items->GetInventory().Num(),1))return false;
+    TestEqual(TEXT("Inventory preserves rare definition"),Items->GetInventory()[0],RareId);
+
+    if(!TestTrue(TEXT("Fresh match for hidden item pairs"),StartMatch(20)))return false;
+    Items->ItemDefinitions->AddRow(RareId,RareItem);
+    FRewardOffer CommonPair=CommonRandom;CommonPair.Kind=ERewardKind::RandomItemPair;
+    FRewardOffer RarePair=RareRandom;RarePair.Kind=ERewardKind::RandomItemPair;
+    Shop->RewardPool={CommonPair,RarePair,{ERewardKind::Unit,UnitType,1,1},{ERewardKind::Gold,NAME_None,1,1,10}};
+    TestFalse(TEXT("Hidden rare pair also requires rare candidates"),Shop->IsRewardValid(RarePair,[](FName){return true;},OnlyCommon));
+    TestTrue(TEXT("Prepare hidden pair match"),Prepare(1,2));Mode->Match={EShopPhase::RewardSelection,1,2};
+    if(!TestTrue(TEXT("Open hidden item pairs"),Transactions->OpenRewards()))return false;
+    const auto HiddenCards=Shop->GetRewards();int32 HiddenRareSlot=INDEX_NONE;
+    for(int32 Slot=0;Slot<HiddenCards.Num();++Slot)
+    {
+        const auto& Card=HiddenCards[Slot];if(Card.Kind!=ERewardKind::RandomItemPair)continue;
+        TestTrue(TEXT("Pair keeps mystery kind and no visible item ID"),Card.DefinitionId.IsNone());
+        TestEqual(TEXT("Two private results are fixed per card"),Card.ResolvedItems.Num(),2);
+        for(FName Id:Card.ResolvedItems)
+            TestEqual(TEXT("Each hidden result uses requested rarity"),Id,Card.ItemRarity==EItemRarity::Rare?RareId:ItemId);
+        if(Card.ItemRarity==EItemRarity::Rare)HiddenRareSlot=Slot;
+    }
+    if(!TestTrue(TEXT("Hidden rare pair exists"),HiddenRareSlot!=INDEX_NONE))return false;
+    const int32 PairRevision=Shop->GetRewardRevision();
+    Items->ItemDefinitions->RemoveRow(RareId);
+    TestEqual(TEXT("Invalidated pair grants neither item"),Transactions->RequestReward(HiddenRareSlot,PairRevision),ETransactionResult::Unavailable);
+    TestEqual(TEXT("Failed pair leaves inventory empty"),Items->GetInventory().Num(),0);
+    TestTrue(TEXT("Retry preserves hidden pair contents"),Shop->GetRewards()[HiddenRareSlot].ResolvedItems==HiddenCards[HiddenRareSlot].ResolvedItems);
+    Items->ItemDefinitions->AddRow(RareId,RareItem);
+    TestEqual(TEXT("Retry grants both items atomically"),Transactions->RequestReward(HiddenRareSlot,PairRevision),ETransactionResult::Success);
+    if(!TestEqual(TEXT("Mystery reward grants exactly two items"),Items->GetInventory().Num(),2))return false;
+    TestTrue(TEXT("Duplicate items permitted in a two-item reward"),Items->GetInventory()[0]==RareId&&Items->GetInventory()[1]==RareId);
+    TestEqual(TEXT("Pair cannot be claimed twice"),Transactions->RequestReward(HiddenRareSlot,PairRevision),ETransactionResult::InvalidSelection);
+
+    const int32 TwoStarPrices[]={3,5,8,11,14};
+    for(int32 Cost=1;Cost<=5;++Cost)
+    {
+        if(!TestTrue(TEXT("Fresh match for two-star sale"),StartMatch(0)))return false;
+        Shop->Catalog[0].Cost=Cost;
+        FShopRoundOdds SaleOdds;SaleOdds.CostWeights.Init(0,5);SaleOdds.CostWeights[Cost-1]=1;
+        Shop->UnifiedRoundOdds.Add(1,SaleOdds);
+        Shop->RewardPool={{ERewardKind::Unit,UnitType,2,1},{ERewardKind::Gold,NAME_None,1,1,10},
+            {ERewardKind::Gold,NAME_None,1,1,20},{ERewardKind::Gold,NAME_None,1,1,30}};
+        if(!TestTrue(TEXT("Prepare sale match"),Prepare(1,2)))return false;
+        Mode->Match={EShopPhase::RewardSelection,1,2};
+        if(!TestTrue(TEXT("Open two-star sale reward"),Transactions->OpenRewards()))return false;
+        const int32 Slot=Shop->GetRewards().IndexOfByPredicate([](const FRewardOffer& Reward){return Reward.Kind==ERewardKind::Unit;});
+        if(!TestTrue(TEXT("Two-star reward exists"),Slot!=INDEX_NONE))return false;
+        if(!TestEqual(TEXT("Grant two-star sale subject"),Transactions->RequestReward(Slot,Shop->GetRewardRevision()),ETransactionResult::Success))return false;
+        const auto Units=Roster->GetUnits();if(!TestEqual(TEXT("One unit to sell"),Units.Num(),1))return false;
+        int32 Price=0;
+        TestTrue(TEXT("UI can quote sale"),Transactions->GetSellQuote(Units[0].Id,Price));
+        TestEqual(FString::Printf(TEXT("Cost %d two-star quote"),Cost),Price,TwoStarPrices[Cost-1]);
+        const int32 Before=Shop->GetGold();
+        TestEqual(TEXT("Sell quoted unit"),Transactions->RequestSell(Units[0].Id),ETransactionResult::Success);
+        TestEqual(TEXT("Gold received equals displayed quote"),Shop->GetGold()-Before,Price);
+        FRosterUnit OneStar=Units[0];OneStar.Stars=1;
+        TestEqual(TEXT("One-star price remains unchanged"),Shop->GetSellValue(OneStar),Cost);
+    }
     return true;
 }
 #endif

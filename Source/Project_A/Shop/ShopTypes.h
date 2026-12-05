@@ -124,6 +124,16 @@ struct FItemBonuses
     void Add(const FItemBonuses& Other);
 };
 
+UENUM(BlueprintType)
+enum class EItemRarity : uint8
+{
+    Common = 0 UMETA(DisplayName="일반"),
+    Rare = 1 UMETA(DisplayName="희귀")
+};
+
+// 보상 추첨/검증은 같은 등급별 후보 목록을 사용한다.
+using FRandomItemRewardPools = TMap<EItemRarity, TArray<FName>>;
+
 USTRUCT(BlueprintType)
 struct FItemDefinition : public FTableRowBase
 {
@@ -142,6 +152,8 @@ struct FItemDefinition : public FTableRowBase
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shop")
     bool bCanDropOnKill = true;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shop", meta=(ToolTip="아이템 등급. 능력치는 Bonuses에서 직접 설정하며 등급만으로 자동 배율을 적용하지 않는다."))
+    EItemRarity Rarity = EItemRarity::Common;
 };
 
 USTRUCT(BlueprintType)
@@ -169,7 +181,8 @@ struct FRosterUnit
 UENUM(BlueprintType)
 enum class ERewardKind : uint8
 {
-    Unit, Item, Gold, RandomUnit, RandomItem
+    Unit, Item, Gold, RandomUnit, RandomItem,
+    RandomItemPair UMETA(DisplayName="랜덤 아이템 2개 (미공개)")
 };
 
 USTRUCT(BlueprintType)
@@ -186,13 +199,17 @@ struct FRewardOffer
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shop", meta=(ClampMin="1", ClampMax="2"))
     int32 Stars = 1;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shop", meta=(ClampMin="0"))
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shop", meta=(ClampMin="0", ToolTip="보상 등장 상대 가중치. 0은 제외. 후보 중 서로 다른 4개를 뽑으므로 유효 후보가 4개뿐이면 모두 표시된다."))
     float Weight = 1;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shop", meta=(ClampMin="0"))
     int32 GoldAmount = 0;
     // RandomUnit 전용. DefinitionId는 비워두고, 이 코스트에서 Stars 성급 유닛을 추첨한다.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shop", meta=(ClampMin="1", ClampMax="5"))
     int32 UnitCost = 1;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shop", meta=(DisplayName="Random Item Rarity", EditCondition="Kind == ERewardKind::RandomItem || Kind == ERewardKind::RandomItemPair", EditConditionHides, ToolTip="랜덤 아이템 보상에서 추첨할 등급. 해당 등급의 아이템이 없으면 이 후보는 사용할 수 없다."))
+    EItemRarity ItemRarity = EItemRarity::Common;
+    // 미공개 2개 묶음의 결과. DT 편집 항목으로 노출하지 않고 카드 생성 시에만 채운다.
+    UPROPERTY(Transient) TArray<FName> ResolvedItems;
 };
 
 UENUM(BlueprintType)

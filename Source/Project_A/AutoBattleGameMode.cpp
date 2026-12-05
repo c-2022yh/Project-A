@@ -825,6 +825,7 @@ void AAutoBattleGameMode::RefreshRoundDisplay()
             ];
         RoundDisplayViewport = Viewport;
         Viewport->AddViewportWidgetContent(RoundDisplayRoot.ToSharedRef(), 100);
+        if(bUnifiedBattleHUDActive)RoundDisplayRoot->SetVisibility(EVisibility::Collapsed);
         UE_LOG(LogTemp, Display, TEXT("ROUND_DISPLAY_CREATED: one hit-test-invisible viewport widget"));
     }
     const FText Text = FText::FromString(FString::Printf(TEXT("Round %d / 5%s"), Round,

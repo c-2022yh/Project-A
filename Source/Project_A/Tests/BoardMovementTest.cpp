@@ -10,6 +10,7 @@
 #include "../Skills/RaiderAmbushSkill.h"
 #include "../Presentation/SkillPresentationComponent.h"
 #include "Sound/SoundWave.h"
+#include "NiagaraSystem.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
@@ -315,6 +316,7 @@ bool FElementalistPresentationTest::RunTest(const FString& Parameters)
     USoundBase* FirePreview = NewObject<USoundWave>(F.World);
     USoundBase* FireArea = NewObject<USoundWave>(F.World);
     USoundBase* FireHit = NewObject<USoundWave>(F.World);
+    UNiagaraSystem* MeteorVisual = NewObject<UNiagaraSystem>(F.World);
     Skill->FrostPresentation.CastStart.Sound = FrostStart;
     Skill->FrostPresentation.Release.Sound = FrostRelease;
     Skill->FrostPresentation.Impact.Sound = FrostHit;
@@ -323,9 +325,11 @@ bool FElementalistPresentationTest::RunTest(const FString& Parameters)
     Skill->FirePresentation.Release.Sound = FireRelease;
     Skill->FirePresentation.AreaPreview.Sound = FirePreview;
     Skill->FirePresentation.AreaImpact.Sound = FireArea;
+    Skill->FirePresentation.AreaImpact.Effect = MeteorVisual;
     Skill->FirePresentation.Impact.Sound = FireHit;
     int32 FrostStarts = 0, FrostReleases = 0, FrostHits = 0;
     int32 FireStarts = 0, FireReleases = 0, PreviewSounds = 0, AreaSounds = 0, FireHits = 0, FireHitSounds = 0;
+    int32 MeteorVisualStarts = 0, PreviewRequests = 0;
     FVector AreaPosition = FVector::ZeroVector;
     Caster->SkillPresentation->OnCueRequested.AddLambda([&](const FSkillPresentationCue& Cue, const FVector& Position, bool bSound)
     {
@@ -333,8 +337,19 @@ bool FElementalistPresentationTest::RunTest(const FString& Parameters)
         if (Cue.Sound == FrostRelease) ++FrostReleases;
         if (Cue.Sound == FireStart) ++FireStarts;
         if (Cue.Sound == FireRelease) ++FireReleases;
-        if (Cue.Sound == FirePreview && bSound) ++PreviewSounds;
+        if (Cue.Sound == FirePreview)
+        {
+            ++PreviewRequests;
+            if (bSound) ++PreviewSounds;
+            TestTrue(TEXT("Single warning ring uses chosen center"), Position.Equals(Center->CurrentTile->GetSurfaceLocation()));
+        }
         if (Cue.Sound == FireArea && bSound) { ++AreaSounds; AreaPosition = Position; }
+        if (Cue.Effect == MeteorVisual)
+        {
+            ++MeteorVisualStarts;
+            TestFalse(TEXT("Early meteor visual is silent"), bSound);
+            TestTrue(TEXT("Early meteor visual uses selected center"), Position.Equals(Center->CurrentTile->GetSurfaceLocation()));
+        }
     });
     FrostTarget->SkillPresentation->OnCueRequested.AddLambda([&](const FSkillPresentationCue& Cue, const FVector&, bool)
     { if (Cue.Sound == FrostHit) ++FrostHits; });
@@ -349,12 +364,16 @@ bool FElementalistPresentationTest::RunTest(const FString& Parameters)
     Caster->CurrentTarget = Center; Caster->GainMana(100.f);
     if (!TestTrue(TEXT("Fire cast starts while frost is flying"), Caster->TryCastSkill())) return false;
     const int32 FireId = Caster->ActiveActionId;
+    TestEqual(TEXT("Integrated meteor visual starts immediately once"), MeteorVisualStarts, 1);
+    TestEqual(TEXT("Impact sound waits for damage delay"), AreaSounds, 0);
+    TestEqual(TEXT("Starting visual does not deal early damage"), Center->CurrentHP, 1000.f);
     Caster->CommitSkillEffect(FireId); Caster->FinishAction(FireId);
     TestEqual(TEXT("Frost cast cue distinct"), FrostStarts, 1);
     TestEqual(TEXT("Frost release cue distinct"), FrostReleases, 1);
     TestEqual(TEXT("Fire cast cue distinct"), FireStarts, 1);
     TestEqual(TEXT("Fire release cue distinct"), FireReleases, 1);
     TestEqual(TEXT("Telegraph has one sound across all tiles"), PreviewSounds, 1);
+    TestEqual(TEXT("Meteor creates one warning for entire area"), PreviewRequests, 1);
     // 다음 주문과 BP 기본값이 바뀌어도 이미 진행 중인 두 주문의 연출은 보존한다.
     Skill->FrostPresentation.Impact.Sound = nullptr;
     Skill->FirePresentation.AreaImpact.Sound = nullptr;
@@ -365,6 +384,7 @@ bool FElementalistPresentationTest::RunTest(const FString& Parameters)
     Caster->ReceiveDamage(Fatal);
     Caster->Tick(1.5f);
     TestEqual(TEXT("Reserved fire impact survives next form and owner death"), AreaSounds, 1);
+    TestEqual(TEXT("Impact does not restart the integrated visual"), MeteorVisualStarts, 1);
     TestTrue(TEXT("Meteor visual is centered on selected target tile"), AreaPosition.Equals(Center->CurrentTile->GetSurfaceLocation()));
     TestEqual(TEXT("Each affected target receives its fire cue"), FireHits, 3);
     TestEqual(TEXT("Area sound suppresses per-target explosion sounds"), FireHitSounds, 0);

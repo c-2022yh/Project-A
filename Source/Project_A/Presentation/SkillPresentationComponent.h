@@ -47,7 +47,7 @@ public:
     FSkillCueRequested OnCueRequested;
     void Play(const FSkillPresentationCue& Cue, bool bSound = true);
     UNiagaraComponent* PlayAt(const FSkillPresentationCue& Cue, const FVector& Position,
-        const FRotator& Direction, bool bSound = true, bool bAutoDestroy = true);
+        const FRotator& Direction, bool bSound = true, bool bAutoDestroy = true, bool bActivateImmediately = true);
     void Track(FName EffectId, ESkillVisualState Kind, UUnitSkillBase* Source, const FSkillStatePresentation& Settings);
     void RefreshStates();
     void RefreshForVisualChange();

@@ -74,7 +74,7 @@ ABattleUnitBase::ABattleUnitBase()
     OffHand->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     SelectionCollision = CreateDefaultSubobject<UCapsuleComponent>(TEXT("SelectionCollision"));
     SelectionCollision->SetupAttachment(SceneRoot);
-    SelectionCollision->InitCapsuleSize(45.f, 100.f);
+    SelectionCollision->InitCapsuleSize(70.f, 100.f);
     SelectionCollision->SetRelativeLocation(FVector(0, 0, 100.f));
     SelectionCollision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
     SelectionCollision->SetCollisionResponseToAllChannels(ECR_Ignore);
@@ -185,6 +185,9 @@ bool ABattleUnitBase::InitializeUnit(FDataTableRowHandle Data, EBattleTeam Team,
     RecalculateStats();
     CurrentMana = UsesMana() ? FMath::Clamp(Positive(FinalStats.StartMana), 0.f, FinalStats.MaxMana) : 0.f;
     ActionState = EUnitActionState::Idle;
+    // 기존 BP에 저장된 작은 선택 캡슐에도 확장된 최소 반경을 적용한다.
+    SelectionCollision->SetCapsuleSize(FMath::Max(70.f, SelectionCollision->GetUnscaledCapsuleRadius()),
+        FMath::Max(100.f, SelectionCollision->GetUnscaledCapsuleHalfHeight()));
     SelectionCollision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
     SetActorHiddenInGame(false);
     SetActorRotation(PreparationRotation);
@@ -1226,12 +1229,21 @@ bool ABattleUnitBase::QueueTileImpact(UUnitSkillBase* Skill, const TArray<ABoard
         Impact.Config.SkillId, ActionId, false);
     Impact.Remaining = FMath::Max(0.01f, Positive(Delay));
     Impact.PresentationPosition = IsValid(PresentationCenter) ? PresentationCenter->GetSurfaceLocation() : Impact.Tiles[0]->GetSurfaceLocation();
-    bool bPreviewSound = true;
-    for (const auto& Tile : Impact.Tiles)
+    // 유성은 범위 전체를 감싸는 중앙 고리 하나만 사용한다.
+    if (Skill->UsesCenteredAreaPreview())
     {
-        UNiagaraComponent* Preview = Skill->CreateAreaPreview(Tile->GetSurfaceLocation(), Impact.Remaining, bPreviewSound);
-        bPreviewSound = false;
+        UNiagaraComponent* Preview = Skill->CreateAreaPreview(Impact.PresentationPosition, Impact.Remaining, true);
         if (Preview) Impact.PreviewSystems.Add(Preview);
+    }
+    else
+    {
+        bool bPreviewSound = true;
+        for (const auto& Tile : Impact.Tiles)
+        {
+            UNiagaraComponent* Preview = Skill->CreateAreaPreview(Tile->GetSurfaceLocation(), Impact.Remaining, bPreviewSound);
+            bPreviewSound = false;
+            if (Preview) Impact.PreviewSystems.Add(Preview);
+        }
     }
     PendingTileImpacts.Add(MoveTemp(Impact));
     return true;

@@ -1,5 +1,7 @@
 #include "ShopManager.h"
 #include "ShopOdds.h"
+#include "../UnitTypes.h"
+#include "Engine/DataTable.h"
 
 
 namespace
@@ -29,6 +31,29 @@ double ValidWeight(float Weight)
 AShopManager::AShopManager()
 {
     Offers.SetNum(ShopSlots);
+}
+
+void AShopManager::ConfigureCatalogFromUnits(const UDataTable* Table)
+{
+    if (!Table || Table->GetRowStruct() != FUnitDefinition::StaticStruct()) return;
+    Catalog.RemoveAll([Table](const FShopOffer& Offer)
+    {
+        const FUnitDefinition* Unit = Table->FindRow<FUnitDefinition>(Offer.UnitId, TEXT("Shop catalog"), false);
+        return Offer.UnitId.IsNone() || Offer.Cost <= 0 || !Unit || Unit->bExcludeFromShop;
+    });
+    if (Catalog.IsEmpty())
+    {
+        for (FName Row : Table->GetRowNames())
+        {
+            const FUnitDefinition* Unit = Table->FindRow<FUnitDefinition>(Row, TEXT("Shop catalog"), false);
+            if (Unit && !Unit->bExcludeFromShop && Unit->Cost >= 1 && Unit->Cost <= 5)
+                Catalog.Add({Row, FText::FromName(Row), Unit->Cost});
+        }
+    }
+    // 직접 지정한 후보의 가격은 유지하고 표시 이름만 DT에 맞춘다.
+    for (FShopOffer& Offer : Catalog)
+        if (const FUnitDefinition* Unit = Table->FindRow<FUnitDefinition>(Offer.UnitId, TEXT("Shop display name"), false))
+            Offer.Label = Unit->DisplayName.IsEmpty() ? FText::FromName(Offer.UnitId) : Unit->DisplayName;
 }
 
 void AShopManager::AddGold(int64 Amount)
@@ -80,11 +105,11 @@ void AShopManager::SetShopLock(bool bLocked)
     bShopLocked = bLocked;
 }
 
-bool AShopManager::OpenRewards(int32 Round, TFunctionRef<bool(FName)> IsItemValid, const TArray<FName>& RandomItemIds)
+bool AShopManager::OpenRewards(int32 Round, TFunctionRef<bool(FName)> IsItemValid, const FRandomItemRewardPools& RandomItemPools)
 {
     if (Round <= LastRewardRound || !Rewards.IsEmpty()) return false;
     TArray<FRewardOffer> Drawn;
-    if (!GenerateRewards(Drawn, IsItemValid, RandomItemIds)) return false;
+    if (!GenerateRewards(Drawn, IsItemValid, RandomItemPools)) return false;
     Rewards = MoveTemp(Drawn);
     LastRewardRound = Round;
     ++RewardRevision;
@@ -157,7 +182,7 @@ TArray<FShopOffer> AShopManager::GetRandomRewardCandidates(int32 Cost) const
 }
 
 bool AShopManager::IsRewardValid(const FRewardOffer& Reward, TFunctionRef<bool(FName)> IsItemValid,
-    const TArray<FName>& RandomItemIds) const
+    const FRandomItemRewardPools& RandomItemPools) const
 {
     if (ValidWeight(Reward.Weight) <= 0) return false;
     switch (Reward.Kind)
@@ -169,18 +194,23 @@ bool AShopManager::IsRewardValid(const FRewardOffer& Reward, TFunctionRef<bool(F
         case ERewardKind::Gold: return Reward.GoldAmount > 0;
         case ERewardKind::Item: return IsItemValid(Reward.DefinitionId);
         case ERewardKind::RandomItem:
-            return RandomItemIds.ContainsByPredicate([&IsItemValid](FName Id)
-            { return !Id.IsNone() && IsItemValid(Id); });
+        case ERewardKind::RandomItemPair:
+        {
+            const TArray<FName>* Items=RandomItemPools.Find(Reward.ItemRarity);
+            return Items&&Items->ContainsByPredicate([&IsItemValid](FName Id)
+                { return !Id.IsNone() && IsItemValid(Id); });
+        }
         default: return false;
     }
 }
 
 bool AShopManager::GenerateRewards(TArray<FRewardOffer>& NewRewards, TFunctionRef<bool(FName)> IsItemValid,
-    const TArray<FName>& RandomItemIds) const
+    const FRandomItemRewardPools& RandomItemPools) const
 {
-    TArray<FName> Items;
-    for (FName Id : RandomItemIds)
-        if (!Id.IsNone() && IsItemValid(Id)) Items.AddUnique(Id);
+    FRandomItemRewardPools Items;
+    for(const auto& Pool:RandomItemPools)
+        for(FName Id:Pool.Value)
+            if(!Id.IsNone()&&IsItemValid(Id))Items.FindOrAdd(Pool.Key).AddUnique(Id);
     TArray<FRewardOffer> Candidates;
     TArray<double> Weights;
     for (const FRewardOffer& Reward : RewardPool)
@@ -199,11 +229,24 @@ bool AShopManager::GenerateRewards(TArray<FRewardOffer>& NewRewards, TFunctionRe
             const TArray<FShopOffer> Units = GetRandomRewardCandidates(Drawn.UnitCost);
             // 카드 생성 시 결과를 고정한다. 벤치가 가득 차 수령을 재시도해도 다시 추첨하지 않는다.
             Drawn.DefinitionId = Units[FMath::RandHelper(Units.Num())].UnitId;
+            // 설정은 랜덤 풀로 유지하고, 생성한 카드는 실제 유닛의 이름과 초상화를 표시한다.
+            Drawn.Kind = ERewardKind::Unit;
         }
-        else if (Drawn.Kind == ERewardKind::RandomItem)
+        else if (Drawn.Kind == ERewardKind::RandomItem || Drawn.Kind == ERewardKind::RandomItemPair)
         {
-            // 카드에는 종류를 숨기되, 실제 지급할 아이템은 생성 시 한 번만 추첨한다.
-            Drawn.DefinitionId = Items[FMath::RandHelper(Items.Num())];
+            // 결과는 생성 시 고정하고, 등급/수량에 따라 공개 또는 미공개 카드로 표시한다.
+            const TArray<FName>& Pool=Items.FindChecked(Drawn.ItemRarity);
+            if(Drawn.Kind==ERewardKind::RandomItemPair)
+            {
+                Drawn.DefinitionId=NAME_None;Drawn.ResolvedItems.Reset();
+                for(int32 ItemIndex=0;ItemIndex<2;++ItemIndex)Drawn.ResolvedItems.Add(Pool[FMath::RandHelper(Pool.Num())]);
+            }
+            else
+            {
+                Drawn.DefinitionId = Pool[FMath::RandHelper(Pool.Num())];
+                // 일반 1개만 미리 공개한다. 희귀 1개는 선택 전까지 랜덤 카드로 유지한다.
+                if(Drawn.ItemRarity==EItemRarity::Common)Drawn.Kind = ERewardKind::Item;
+            }
         }
         NewRewards.Add(Drawn);
         Weights[Index] = 0;
@@ -225,7 +268,9 @@ void AShopManager::CreditSale(const FRosterUnit& Unit)
 int32 AShopManager::GetSellValue(const FRosterUnit& Unit) const
 {
     const double Rate = ValidWeight(Unit.Stars == 2 ? TwoStarRefundRate : OneStarRefundRate);
-    return FMath::FloorToInt(FMath::Clamp(Unit.BaseCost * Rate, 0.0, static_cast<double>(MAX_int32)));
+    // 2성은 1성 세 개의 가격을 기준으로 한다. 1코스트만 손실 없이 팔 수 있다.
+    const double BaseSale=Unit.Stars==2?Unit.BaseCost*3.0-(Unit.BaseCost>1?1.0:0.0):Unit.BaseCost;
+    return FMath::FloorToInt(FMath::Clamp(BaseSale * Rate, 0.0, static_cast<double>(MAX_int32)));
 }
 
 void AShopManager::CommitPreparation(int32 Round, TArray<FShopOffer>&& NextOffers)

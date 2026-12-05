@@ -131,6 +131,7 @@ public:
     /** Read-only text currently shown by the independent round display. */
     UFUNCTION(BlueprintPure, Category="Round|Display")
     FText GetRoundDisplayText() const;
+    void SetUnifiedBattleHUDActive(bool bActive);
     UPROPERTY(EditDefaultsOnly, Category="Round|Display", meta=(ClampMin="0"))
     float RoundClearDisplaySeconds = 4.0f;
     UPROPERTY(EditDefaultsOnly, Category="Round|Enemy Formation")
@@ -244,6 +245,8 @@ private:
     void RefreshRoundDisplay();
     void RemoveRoundDisplay();
     TSharedPtr<SWidget> RoundDisplayRoot;
+    bool bUnifiedBattleHUDActive = false;
+    TWeakObjectPtr<UUserWidget> UnifiedLegacyHUD;
     TSharedPtr<STextBlock> RoundDisplayLabel;
     TSharedPtr<SWidget> RoundClearBanner;
     TSharedPtr<STextBlock> RoundClearLabel;

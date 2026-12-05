@@ -3,6 +3,7 @@
 #include "BattleUIData.h"
 #include "BattleHUDSubsystem.h"
 #include "../AutoBattlePlayerController.h"
+#include "../AutoBattleGameMode.h"
 #include "../BattleUnitBase.h"
 #include "../Skills/UnitSkill.h"
 #include "../Shop/ShopTransactionManager.h"
@@ -24,6 +25,7 @@ int32 UBattleHUDWidget::PaintInfo(const FGeometry& G,FSlateWindowElementList& E,
     P.Text(TEXT("×"),W-35,14,25,Muted);
     FBattleHUDHit Close;Close.Region=EBattleHUDRegion::Info;Close.Action=EBattleHUDAction::CloseInfo;Close.Rect=PanelRect(W-44,4,40,40);Close.Key=TEXT("CloseInfo");AddHit(Close);
     const auto& Stats=Unit->FinalStats;
+    const auto Base=BattleUIData::BaseStatsForDisplay(Unit);
     const auto Bar=[&](const TCHAR* Label,float Value,float Max,float Y,FLinearColor Color)
     {
         P.Text(Label,18,Y,15,Muted); P.Box(PanelRect(67,Y+3,W-85,22),Style->Card,4);
@@ -37,14 +39,27 @@ int32 UBattleHUDWidget::PaintInfo(const FGeometry& G,FSlateWindowElementList& E,
     P.Text(FString::Printf(TEXT("보호막 %.0f"),Unit->CurrentShield),18,127,14,Style->Hover);
     P.Text(FString::Printf(TEXT("%d코스트 · %s"),Unit->Definition.Cost,Unit->TeamType==EBattleTeam::Player?TEXT("아군"):TEXT("적")),W-147,127,14,Style->Accent);
     P.Box(PanelRect(18,153,W-36,1),Style->Outline,0);
-    const FString Left[]={FString::Printf(TEXT("공격력     %.0f"),Stats.AttackDamage),FString::Printf(TEXT("방어력     %.0f"),Stats.Armor),FString::Printf(TEXT("공격 속도  %.2f"),Stats.AttackSpeed),FString::Printf(TEXT("사거리     %d칸"),Stats.AttackRange)};
-    const FString Right[]={FString::Printf(TEXT("주문력  %.0f"),Stats.AbilityPower),FString::Printf(TEXT("마저    %.0f"),Stats.MagicResistance),FString::Printf(TEXT("치명타  %.0f%%"),Stats.CriticalChance*100),FString::Printf(TEXT("배율    %.0f%%"),Stats.CriticalMultiplier*100)};
-    for(int32 I=0;I<4;++I){P.Text(Left[I],18,167+I*27,16);P.Text(Right[I],W*.53f,167+I*27,16);}
+    const TCHAR* LeftLabels[]={TEXT("공격력"),TEXT("방어력"),TEXT("공격 속도"),TEXT("사거리")};
+    const TCHAR* RightLabels[]={TEXT("주문력"),TEXT("마법 저항력"),TEXT("치명타 확률"),TEXT("치명타 데미지")};
+    const float LeftValues[]={Stats.AttackDamage,Stats.Armor,Stats.AttackSpeed,float(Stats.AttackRange)};
+    const float LeftBase[]={Base.AttackDamage,Base.Armor,Base.AttackSpeed,float(Base.AttackRange)};
+    const float RightValues[]={Stats.AbilityPower,Stats.MagicResistance,Stats.CriticalChance,Stats.CriticalMultiplier};
+    const float RightBase[]={Base.AbilityPower,Base.MagicResistance,Base.CriticalChance,Base.CriticalMultiplier};
+    for(int32 I=0;I<4;++I)
+    {
+        const float RowY=167+I*27;
+        const FString Left=I==2?FString::Printf(TEXT("%.2f"),LeftValues[I]):I==3?FString::Printf(TEXT("%d칸"),Stats.AttackRange):FString::Printf(TEXT("%.0f"),LeftValues[I]);
+        const FString Right=I>=2?FString::Printf(TEXT("%.0f%%"),RightValues[I]*100):FString::Printf(TEXT("%.0f"),RightValues[I]);
+        P.Text(LeftLabels[I],18,RowY,16);P.Text(Left,151,RowY,17,LeftValues[I]>LeftBase[I]+.0001f?Style->IncreasedStat:FLinearColor::White);
+        P.Text(RightLabels[I],W*.51f,RowY,16);P.Text(Right,W-68,RowY,17,RightValues[I]>RightBase[I]+.0001f?Style->IncreasedStat:FLinearColor::White);
+    }
     P.Box(PanelRect(18,282,W-36,1),Style->Outline,0);
+    const float EquipmentSize=FMath::Min(Style->EquippedItemSize,(W-60.f)/3.f);
+    const float EquipmentY=H-EquipmentSize-16.f;
     float Y=297;
     for(const auto* Skill:Unit->GetEquippedSkills())
     {
-        if(!Skill || Y+56>H-90)continue;
+        if(!Skill || Y+56>EquipmentY-12.f)continue;
         const FString Key=TEXT("Skill.")+Skill->GetPathName();
         const FString Label=BattleUIData::SkillName(Skill);
         P.Icon(Skill->Icon?Skill->Icon:Style->DefaultSkillIcon,PanelRect(18,Y,50,50),Label,HoverKey==Key?Style->Hover:Style->Outline);
@@ -54,15 +69,35 @@ int32 UBattleHUDWidget::PaintInfo(const FGeometry& G,FSlateWindowElementList& E,
         Hit.Title=Label;Hit.Detail=BattleUIData::SkillText(Unit,Skill);Hit.Icon=Skill->Icon;AddHit(MoveTemp(Hit));Y+=65;
     }
     const auto Equipment=Unit->GetEquippedItems();auto* Manager=GetTransactions();
-    Y=H-80;
+    Y=EquipmentY;
     for(int32 I=0;I<3;++I)
     {
-        const float X=18+I*76;FItemDefinition Item;
+        const float X=18+I*(EquipmentSize+12.f);FItemDefinition Item;
         const bool Valid=Equipment.IsValidIndex(I)&&Manager&&Manager->Items&&Manager->Items->GetItem(Equipment[I],Item);
         const FString Key=FString::Printf(TEXT("Equipped.%d"),I);
-        P.Icon(Valid?(Item.Icon?Item.Icon:Style->DefaultItemIcon):nullptr,PanelRect(X,Y,64,64),Valid?Item.Label.ToString():TEXT(""),HoverKey==Key?Style->Hover:Style->Outline);
-        if(Valid){FBattleHUDHit Hit;Hit.Region=EBattleHUDRegion::Info;Hit.Action=EBattleHUDAction::Item;Hit.Key=Key;Hit.Rect=PanelRect(X,Y,64,64);Hit.Title=Item.Label.ToString();Hit.Detail=BattleUIData::ItemText(Item);Hit.Icon=Item.Icon;AddHit(MoveTemp(Hit));}
+        P.Icon(Valid?(Item.Icon?Item.Icon:Style->DefaultItemIcon):nullptr,PanelRect(X,Y,EquipmentSize,EquipmentSize),Valid?Item.Label.ToString():TEXT(""),HoverKey==Key?Style->Hover:Style->Outline);
+        if(Valid){FBattleHUDHit Hit;Hit.Region=EBattleHUDRegion::Info;Hit.Action=EBattleHUDAction::Item;Hit.Key=Key;Hit.Rect=PanelRect(X,Y,EquipmentSize,EquipmentSize);Hit.Title=Item.Label.ToString();Hit.Detail=BattleUIData::ItemText(Item);Hit.Icon=Item.Icon;AddHit(MoveTemp(Hit));}
     }
+    return P.Layer;
+}
+
+int32 UBattleHUDWidget::PaintResult(const FGeometry& G,FSlateWindowElementList& E,int32 L) const
+{
+    using namespace BattleHUDDraw;
+    const auto* Mode=GetWorld()->GetAuthGameMode<AAutoBattleGameMode>();if(!Mode)return L;
+    FPainter P{G,E,L,DesignScale,*Style};const float W=RegionRects[5].Right-RegionRects[5].Left;
+    P.Box(PanelRect(0,0,W,190),Style->Background,12,Style->Accent);
+    const bool Finished=Mode->bManagedTestFinished||(!Mode->bEnableMainMapRoundTest&&Mode->CurrentPhase==EGamePhase::Victory);
+    const bool Defeated=Mode->bManagedDefeated||(!Mode->bEnableMainMapRoundTest&&Mode->CurrentPhase==EGamePhase::GameOver);
+    const bool NextRound=!Mode->bEnableMainMapRoundTest&&Mode->CurrentPhase==EGamePhase::RoundClear;
+    const FString Title=Finished?TEXT("전체 라운드 클리어!"):FString::Printf(TEXT("%d라운드 %s"),Mode->CurrentRound,Defeated?TEXT("패배"):TEXT("클리어!"));
+    P.Text(Title,32,32,30,Style->Accent);
+    if(Defeated||Finished||NextRound)
+    {
+        const FSlateRect R=PanelRect(32,112,W-64,50);P.Box(R,Style->Card,7,Style->Outline);P.Text(NextRound?TEXT("다음 라운드"):TEXT("다시하기"),W*.5f-55,124,20);
+        FBattleHUDHit Hit;Hit.Region=EBattleHUDRegion::Result;Hit.Action=NextRound?EBattleHUDAction::StartCombat:EBattleHUDAction::Restart;Hit.Key=NextRound?TEXT("NextRound"):TEXT("Restart");Hit.Rect=R;AddHit(MoveTemp(Hit));
+    }
+    else P.Text(TEXT("다음 보상을 준비하고 있습니다."),32,112,19,Muted);
     return P.Layer;
 }
 
@@ -110,14 +145,25 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
     const float CW=(W-CardsLeft-22-(Count-1)*12)/Count,CH=H-96;
     for(int32 I=0;I<Count;++I)
     {
-        const float X=CardsLeft+I*(CW+12),Y=58;FString Label,Sub,Detail;UTexture2D* Icon=nullptr;bool Valid=false;
+        const float X=CardsLeft+I*(CW+12),Y=58;FString Label,Sub,Detail;UTexture2D* Icon=nullptr;bool Valid=false,ItemCard=false;
         if(Reward&&Rewards.IsValidIndex(I))
         {
             const auto& Offer=Rewards[I];Valid=true;
             if(Offer.Kind==ERewardKind::Unit){const auto* Def=FindDefinition(Offer.DefinitionId);Label=Def?Def->DisplayName.ToString():Offer.DefinitionId.ToString();Icon=Def?Def->Portrait.Get():nullptr;Sub=FString::ChrN(Offer.Stars,TCHAR(0x2605))+TEXT(" 유닛");}
-            else if(Offer.Kind==ERewardKind::Item){FItemDefinition Item;if(Manager->Items&&Manager->Items->GetItem(Offer.DefinitionId,Item)){Label=Item.Label.ToString();Icon=Item.Icon;Detail=BattleUIData::ItemText(Item);Sub=TEXT("아이템");}}
+            else if(Offer.Kind==ERewardKind::Item){FItemDefinition Item;ItemCard=true;if(Manager->Items&&Manager->Items->GetItem(Offer.DefinitionId,Item)){Label=Item.Label.ToString();Icon=Item.Icon;Detail=BattleUIData::ItemText(Item);Sub=Item.Rarity==EItemRarity::Rare?TEXT("희귀 아이템"):TEXT("일반 아이템");}}
             else if(Offer.Kind==ERewardKind::Gold){Label=FString::Printf(TEXT("%d 골드"),Offer.GoldAmount);Sub=TEXT("골드 보상");}
             else if(Offer.Kind==ERewardKind::RandomUnit){Label=TEXT("무작위 유닛");Sub=FString::Printf(TEXT("%d코스트 · %d성"),Offer.UnitCost,Offer.Stars);}
+            else if(Offer.Kind==ERewardKind::RandomItem)
+            {
+                ItemCard=true;Label=Offer.ItemRarity==EItemRarity::Rare?TEXT("랜덤 희귀 아이템"):TEXT("랜덤 일반 아이템");
+                Sub=TEXT("선택 후 공개 · 1개");Detail=TEXT("선택하면 해당 등급의 아이템 1개를 받습니다.");
+            }
+            else if(Offer.Kind==ERewardKind::RandomItemPair)
+            {
+                ItemCard=true;const TCHAR* Rarity=Offer.ItemRarity==EItemRarity::Rare?TEXT("희귀"):TEXT("일반");
+                Label=FString::Printf(TEXT("%s 랜덤 아이템 ×2"),Rarity);Sub=TEXT("선택 후 공개");
+                Detail=FString::Printf(TEXT("선택하면 %s 아이템 2개를 받습니다.\n같은 아이템이 중복될 수 있습니다."),Rarity);
+            }
             else{Label=TEXT("무작위 아이템");Sub=TEXT("아이템 보상");}
         }
         else if(!Reward&&Offers.IsValidIndex(I)&&!Offers[I].UnitId.IsNone())
@@ -130,7 +176,7 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
         P.Box(PanelRect(X,Y,CW,CH),Style->Card,8,HoverKey==Key?Style->Accent:Style->Outline);
         if(!Valid){P.Text(TEXT("비어 있음"),X+CW*.3f,Y+CH*.45f,18,Muted);continue;}
         const float Pic=FMath::Min(CH-22,CW*.46f);
-        P.Icon(Icon?Icon:(Sub==TEXT("아이템")?Style->DefaultItemIcon.Get():Style->DefaultUnitPortrait.Get()),PanelRect(X+10,Y+11,Pic,Pic),Label,Style->Outline);
+        P.Icon(Icon?Icon:(ItemCard?Style->DefaultItemIcon.Get():Style->DefaultUnitPortrait.Get()),PanelRect(X+10,Y+11,Pic,Pic),Label,Style->Outline);
         const auto LabelLines=Wrap(Label,CW-Pic-30,Font(*Style,19));
         for(int32 Line=0;Line<FMath::Min(2,LabelLines.Num());++Line)P.Text(LabelLines[Line],X+Pic+20,Y+19+Line*25,19);
         P.Text(Sub,X+Pic+20,Y+85,17,Style->Accent);

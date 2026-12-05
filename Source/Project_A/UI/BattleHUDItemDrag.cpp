@@ -71,11 +71,14 @@ bool UBattleHUDWidget::FinishItemDrag()
     const FVector2D Local=GetCachedGeometry().AbsoluteToLocal(FSlateApplication::Get().GetCursorPos());
     const FVector2D View=UWidgetLayoutLibrary::GetViewportSize(this);
     const FVector2D Screen(Local.X*View.X/FMath::Max(1.0,RootSize.X),Local.Y*View.Y/FMath::Max(1.0,RootSize.Y));
-    if(PC && View.X>0 && View.Y>0 && Local.X>=0 && Local.Y>=0 && Local.X<RootSize.X && Local.Y<RootSize.Y && !IsOverUI(Screen)
-        && (PC->GetHitResultAtScreenPosition(Screen,ECC_Visibility,false,Hit) || PC->GetHitResultAtScreenPosition(Screen,ECC_Visibility,true,Hit)))
+    if(PC && View.X>0 && View.Y>0 && Local.X>=0 && Local.Y>=0 && Local.X<RootSize.X && Local.Y<RootSize.Y && !IsOverUI(Screen))
     {
-        Target=Cast<ABattleUnitBase>(Hit.GetActor());
-        if(const auto* Tile=Cast<ABoardTile>(Hit.GetActor()))Target=Cast<ABattleUnitBase>(Tile->OccupiedUnit);
+        Target=PC->FindUnitAtScreenPosition(Screen);
+        if(!Target&&(PC->GetHitResultAtScreenPosition(Screen,ECC_Visibility,false,Hit)||PC->GetHitResultAtScreenPosition(Screen,ECC_Visibility,true,Hit)))
+        {
+            Target=Cast<ABattleUnitBase>(Hit.GetActor());
+            if(const auto* Tile=Cast<ABoardTile>(Hit.GetActor()))Target=Cast<ABattleUnitBase>(Tile->OccupiedUnit);
+        }
     }
     return ApplyItemDrop(Target);
 }

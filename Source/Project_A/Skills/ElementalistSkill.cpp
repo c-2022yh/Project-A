@@ -157,5 +157,9 @@ void UElementalistSkill::QueueMeteorAtCastStart(int32 ActionId)
         Scales.Add(Distance == 0 ? 1.f : (Distance == 1 ? MeteorInnerScale : MeteorOuterScale));
     }
     const float Delay = AtLeast(MeteorDelay, 0.01f, 1.5f);
-    if (OwnerUnit->QueueTileImpact(this, Tiles, Delay, ActionId, Scales, Center)) OnMeteorTelegraph(Center, Tiles, Delay);
+    if (OwnerUnit->QueueTileImpact(this, Tiles, Delay, ActionId, Scales, Center))
+    {
+        StartAreaImpactVisual(Center->GetSurfaceLocation(), ActionId, Delay);
+        OnMeteorTelegraph(Center, Tiles, Delay);
+    }
 }

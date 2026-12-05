@@ -8,6 +8,7 @@
 #include "Shop/ShopManager.h"
 #include "Shop/ShopTransactionManager.h"
 #include "UObject/UnrealType.h"
+#include "Widgets/SWidget.h"
 
 namespace
 {
@@ -50,27 +51,7 @@ bool AAutoBattleGameMode::InitializeMainMapShop()
     if (!Placement->Initialize(*this, *Transactions->Roster, *Transactions->Items)) return false;
     const UDataTable* Table = Placement->GetUnitDefinitions();
     AShopManager& Shop = *Transactions->Shop;
-    Shop.Catalog.RemoveAll([Table](const FShopOffer& Offer)
-    {
-        return Offer.UnitId.IsNone() || Offer.Cost <= 0
-            || !Table->FindRow<FUnitDefinition>(Offer.UnitId, TEXT("Shop catalog"), false);
-    });
-    // 현재 메인맵의 카탈로그는 비어 있다. 편집한 카탈로그가 없을 때만 실제 DT 기물로 초기화한다.
-    if (Shop.Catalog.IsEmpty())
-    {
-        for (FName Row : Table->GetRowNames())
-        {
-            const FUnitDefinition* Unit = Table->FindRow<FUnitDefinition>(Row, TEXT("Shop catalog"), false);
-            if (Unit && Unit->Cost >= 1 && Unit->Cost <= 5)
-                Shop.Catalog.Add({Row, FText::FromName(Row), Unit->Cost});
-        }
-    }
-    // 기존 카탈로그의 가격/후보 구성은 보존하고 표시 이름만 DT_Units에서 가져온다.
-    for (FShopOffer& Offer : Shop.Catalog)
-    {
-        if (const FUnitDefinition* Unit = Table->FindRow<FUnitDefinition>(Offer.UnitId, TEXT("Shop display name"), false))
-            Offer.Label = Unit->DisplayName.IsEmpty() ? FText::FromName(Offer.UnitId) : Unit->DisplayName;
-    }
+    Shop.ConfigureCatalogFromUnits(Table);
     if (Shop.StartingGold == 0) Shop.StartingGold = MainMapShopStartingGold;
     if (Shop.Catalog.IsEmpty()) return false;
     if (RoundsTable.IsNull() && Shop.RewardPool.IsEmpty())
@@ -86,7 +67,7 @@ bool AAutoBattleGameMode::InitializeMainMapShop()
     if (!RoundsTable.IsNull())
     {
         Shop.UnifiedRoundOdds.Reset();
-        const TArray<FName> RandomItemIds = Transactions->Items->GetRandomRewardCandidates();
+        const FRandomItemRewardPools RandomItemPools = Transactions->Items->GetRandomRewardPools();
         for (int32 Round = 1; Round <= 5; ++Round)
         {
             const auto* Definition = GetUnifiedRound(Round);
@@ -120,13 +101,15 @@ bool AAutoBattleGameMode::InitializeMainMapShop()
                 {
                     FItemDefinition Item;
                     return Transactions->Items->GetItem(Id, Item);
-                }, RandomItemIds);
-                const FString Key = FString::Printf(TEXT("%d:%s:%d"), static_cast<int32>(Reward.Kind),
+                }, RandomItemPools);
+                FString Key = FString::Printf(TEXT("%d:%s:%d"), static_cast<int32>(Reward.Kind),
                     Reward.Kind == ERewardKind::RandomUnit ? *FString::Printf(TEXT("Cost%d"), Reward.UnitCost)
                         : Reward.Kind == ERewardKind::RandomItem ? TEXT("RandomItem")
+                        : Reward.Kind == ERewardKind::RandomItemPair ? TEXT("RandomItemPair")
                         : Reward.Kind == ERewardKind::Gold ? TEXT("Gold") : *Reward.DefinitionId.ToString(),
                     (Reward.Kind == ERewardKind::Unit || Reward.Kind == ERewardKind::RandomUnit) ? Reward.Stars
                         : Reward.Kind == ERewardKind::Gold ? Reward.GoldAmount : 0);
+                if(Reward.Kind==ERewardKind::RandomItem||Reward.Kind==ERewardKind::RandomItemPair)Key+=FString::Printf(TEXT(":Rarity%d"),static_cast<int32>(Reward.ItemRarity));
                 if (!Valid || !FMath::IsFinite(Reward.Weight) || Reward.Weight <= 0.f || Unique.Contains(Key))
                 {
                     ManagedError(FString::Printf(TEXT("Invalid or duplicate reward in unified round R%d: %s"), Round, *Key));
@@ -232,6 +215,24 @@ void AAutoBattleGameMode::ManagedRewardRequested(int32 CompletedRoundNumber, FGu
     StatusMessage = FString::Printf(TEXT("Round %d: choose a reward."), CompletedRoundNumber);
     SetBattleHUDHiddenForResult(true);
     UE_LOG(LogTemp, Display, TEXT("MAINMAP_SHOP_REWARD_OPEN: round=%d"), CompletedRoundNumber);
+}
+
+void AAutoBattleGameMode::SetUnifiedBattleHUDActive(bool bActive)
+{
+    // 기존 BP/라운드 위젯은 삭제하지 않고 네이티브 HUD를 사용할 동안만 화면에서 제외한다.
+    if(RoundDisplayRoot.IsValid())RoundDisplayRoot->SetVisibility(bActive?EVisibility::Collapsed:EVisibility::SelfHitTestInvisible);
+    if(bActive)
+    {
+        const auto* Property=FindFProperty<FObjectPropertyBase>(GetClass(),TEXT("BattleHUD"));
+        UUserWidget* Legacy=Property?Cast<UUserWidget>(Property->GetObjectPropertyValue_InContainer(this)):nullptr;
+        if(IsValid(Legacy)&&Legacy->IsInViewport()){UnifiedLegacyHUD=Legacy;Legacy->RemoveFromParent();}
+    }
+    else if(bUnifiedBattleHUDActive)
+    {
+        if(UUserWidget* Legacy=UnifiedLegacyHUD.Get())Legacy->AddToViewport();
+        UnifiedLegacyHUD.Reset();
+    }
+    bUnifiedBattleHUDActive=bActive;
 }
 
 void AAutoBattleGameMode::SetBattleHUDHiddenForResult(bool bHideBattleHUD)

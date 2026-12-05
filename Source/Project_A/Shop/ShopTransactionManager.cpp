@@ -239,7 +239,7 @@ bool AShopTransactionManager::OpenRewards()
     {
         FItemDefinition Item;
         return Items->GetItem(Id, Item);
-    }, Items->GetRandomRewardCandidates())) return false;
+    }, Items->GetRandomRewardPools())) return false;
 
     Shop->OnShopChanged.Broadcast();
     return true;
@@ -375,6 +375,10 @@ ETransactionResult AShopTransactionManager::RequestReward(int32 Slot, int32 Sele
         {
             if (Reward.GoldAmount <= 0) return ETransactionResult::InvalidSelection;
             Shop->AddGold(Reward.GoldAmount);
+        }
+        else if(Reward.Kind==ERewardKind::RandomItemPair)
+        {
+            if(Reward.ResolvedItems.Num()!=2||!Items->GrantItems(Reward.ResolvedItems))return ETransactionResult::Unavailable;
         }
         else if (Reward.Kind == ERewardKind::Item || Reward.Kind == ERewardKind::RandomItem)
         {

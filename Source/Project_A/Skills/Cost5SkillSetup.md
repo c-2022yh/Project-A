@@ -182,3 +182,28 @@ BehaviorBaseline / MigratedAssets의 기존 데이터 기준 불일치다.
 추가 검사에는 원소별 발사/적중 분리, 다음 시전과 발사자 사망 후 스냅샷 유지,
 선택한 타일 중앙 착탄, 광역 소리 중복 억제, 축복 갱신 시 지속 연출 중복 방지와 만료 정리를 포함한다.
 리포트: `Saved/Automation/Cost5Presentation/index.json`. 실제 시각·음량은 Play에서 확인한다.
+
+## 유성 통합 NS 연결 (2026-12-05)
+
+원소술사 유성의 Area Impact → Effect는 시전 시작에 선택한 중앙 타일에서 한 번 시작한다.
+Area Preview → Effect는 기존대로 범위 타일별 고리만 표시한다.
+Area Impact → Sound와 실제 피해는 Meteor Delay 뒤에 적용하고 NS를 다시 생성하지 않는다.
+다른 유닛의 Area Impact 생성 시점은 그대로다.
+
+Area Impact NS에 낙하 이미터와 폭발/파편 이미터를 함께 넣는다.
+예를 들어 Meteor Delay=1.5이면 낙하 이미터는 1.5초에 중앙에 도달하고,
+폭발/파편의 Burst Time은 1.5초로 설정한다. 코드가 내부 Burst Time을 자동 수정하지는 않는다.
+`User.Duration` Float도 활성화 전에 전달하므로 필요하면 NS에서 이 값을 참조할 수 있다.
+마지막 파편의 수명이 끝날 때까지 NS를 유지하며 전투 종료/라운드 초기화 때 남은 시스템을 제거한다.
+시전자의 사망만으로 이미 예약한 유성을 취소하지 않는다.
+
+이제 OnMeteorTelegraph에서 같은 운석 NS를 별도로 Spawn하면 두 번 생성되므로
+직접 연결했던 Spawn System 노드는 제거하고 Area Impact 슬롯을 사용한다.
+NS 안의 착탄 오디오와 Area Impact Sound를 중복 지정하지 않는다.
+
+### 예고 고리: 중앙 한 개
+
+유성 Area Preview도 중앙에 한 번만 생성하도록 변경했다. 범위 타일마다 작은 원을 표시하지 않는다.
+NS_ElementalistMeteorRing의 GroundRing 이미터 Sprite Size를 전체 피해 범위를 덮도록 조절한다.
+BP Area Preview Scale을 사용하려면 해당 이미터의 Local Space도 확인한다.
+이 변경은 원소술사에만 적용하고 다른 타일 범위 스킬의 기존 예고 생성 방식은 유지한다.

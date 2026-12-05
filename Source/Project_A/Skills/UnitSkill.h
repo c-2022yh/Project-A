@@ -81,7 +81,9 @@ public:
     void PresentHealing(ABattleUnitBase* Target, float Actual, bool bSound = true);
     void PresentMovement(const FVector& From, const FVector& To, bool bDeparture = true, bool bArrival = true);
     UNiagaraComponent* CreateAreaPreview(const FVector& Position, float Delay, bool bSound);
+    virtual bool UsesCenteredAreaPreview() const { return false; }
     void PresentAreaImpact(const FVector& Position, int32 ActionId, const FRotator& Direction = FRotator::ZeroRotator);
+    void StartAreaImpactVisual(const FVector& Position, int32 ActionId, float Delay);
     virtual void ResetRuntime();
     UFUNCTION(BlueprintNativeEvent, Category="Skill") bool CanUse(ABattleUnitBase* Target) const;
     virtual bool CanUse_Implementation(ABattleUnitBase* Target) const;
@@ -106,6 +108,8 @@ protected:
     TArray<ABattleUnitBase*> GetEffectTargets(const FUnitSkillDefinition& Config, ABattleUnitBase* Target, bool bSelf) const;
     static FName GetEffectId(const FUnitSkillDefinition& Config, int32 Index);
 private:
+    void ClearAreaImpactVisuals();
+    UPROPERTY(Transient) TMap<int32, TObjectPtr<UNiagaraComponent>> EarlyAreaVisuals;
     TSet<int32> PresentedReleases, PresentedAreas, ImpactSounds, AppliedSounds, AreaImpactSounds;
     TSet<uint64> PresentedImpacts, PresentedApplications;
 };

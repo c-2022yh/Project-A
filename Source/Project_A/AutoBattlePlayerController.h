@@ -29,6 +29,10 @@ public:
     virtual bool InputKey(const FInputKeyEventArgs& Params) override;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Battle UI") bool bUseNativeBattleHUD = true;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Battle UI") TObjectPtr<UBattleHUDStyle> BattleHUDStyle = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(ToolTip="화면 기준 유닛 클릭 여유. 1920x1080 기준 픽셀이며 해상도에 맞춰 조절된다.")) FVector2D UnitClickPadding = FVector2D(20,28);
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Selection", meta=(ToolTip="화면 클릭 영역 이동. Y가 음수이면 머리 위쪽으로 이동한다.")) FVector2D UnitClickOffset = FVector2D(0,-12);
+    ABattleUnitBase* FindUnitAtScreenPosition(FVector2D Point) const;
+    static float ScreenSelectionScore(FVector2D Point, const FBox2D& Bounds, FVector2D Padding, FVector2D Offset);
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Battle UI") TObjectPtr<ABattleUnitBase> InspectedUnit = nullptr;
     UPROPERTY(BlueprintAssignable, Category="Battle UI") FSelectedUnitChangedEvent OnInspectedUnitChanged;
     UFUNCTION(BlueprintCallable, Category="Battle UI") bool InspectUnit(ABattleUnitBase* Unit);

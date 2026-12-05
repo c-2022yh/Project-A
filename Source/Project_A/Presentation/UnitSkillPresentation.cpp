@@ -88,7 +88,35 @@ void UUnitSkillBase::PresentAreaImpact(const FVector& Position, int32 ActionId, 
     if (!IsValid(OwnerUnit) || !OwnerUnit->SkillPresentation || PresentedAreas.Contains(ActionId)) return;
     PresentedAreas.Add(ActionId);
     // 중앙에서 한 번 재생한 뒤 대상마다 충격음을 겹쳐 재생하지 않는다.
-    const FUnitSkillPresentation Style = GetActionPresentation(ActionId);
+    FUnitSkillPresentation Style = GetActionPresentation(ActionId);
     if (Style.AreaImpact.Sound && Style.AreaImpact.Volume > 0.f) AreaImpactSounds.Add(ActionId);
+    // 유성의 통합 NS는 이미 시작했다. 착탄 시에는 소리만 재생한다.
+    if (EarlyAreaVisuals.Contains(ActionId)) Style.AreaImpact.Effect = nullptr;
     OwnerUnit->SkillPresentation->PlayAt(Style.AreaImpact, Position, Direction);
+}
+
+void UUnitSkillBase::StartAreaImpactVisual(const FVector& Position, int32 ActionId, float Delay)
+{
+    if (!IsValid(OwnerUnit) || !OwnerUnit->bInCombat || !OwnerUnit->SkillPresentation || EarlyAreaVisuals.Contains(ActionId)) return;
+    FSkillPresentationCue Cue = GetActionPresentation(ActionId).AreaImpact;
+    if (!Cue.Effect) return;
+    Cue.Sound = nullptr;
+    EarlyAreaVisuals.Add(ActionId, nullptr);
+    UNiagaraComponent* Effect = OwnerUnit->SkillPresentation->PlayAt(Cue, Position, FRotator::ZeroRotator, false, true, false);
+    // 요청 콜백에서 전투가 끝났다면 뒤늦게 생긴 연출도 남기지 않는다.
+    if (!OwnerUnit->bInCombat || !EarlyAreaVisuals.Contains(ActionId))
+    { if (IsValid(Effect)) Effect->DestroyComponent(); return; }
+    EarlyAreaVisuals[ActionId] = Effect;
+    if (Effect)
+    {
+        Effect->SetVariableFloat(TEXT("User.Duration"), Delay);
+        Effect->Activate(true);
+    }
+}
+
+void UUnitSkillBase::ClearAreaImpactVisuals()
+{
+    for (const auto& Pair : EarlyAreaVisuals)
+        if (IsValid(Pair.Value)) Pair.Value->DestroyComponent();
+    EarlyAreaVisuals.Reset();
 }

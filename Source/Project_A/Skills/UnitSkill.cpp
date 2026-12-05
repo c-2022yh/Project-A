@@ -31,6 +31,7 @@ void UUnitSkillBase::ClearExecution()
 void UUnitSkillBase::ResetRuntime()
 {
     ClearExecution();
+    ClearAreaImpactVisuals();
     PresentedReleases.Reset(); PresentedAreas.Reset(); ImpactSounds.Reset(); AppliedSounds.Reset(); AreaImpactSounds.Reset();
     PresentedImpacts.Reset(); PresentedApplications.Reset();
     Counter = 0;

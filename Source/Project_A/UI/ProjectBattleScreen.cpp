@@ -448,7 +448,12 @@ void UProjectBattleScreen::RefreshRewards(const FShopMatchState& Match)
                 Label = FText::Format(LOCTEXT("GoldReward", "+{0} 골드"), Reward.GoldAmount);
                 break;
             case ERewardKind::RandomItem:
-                Label = LOCTEXT("RandomItem", "랜덤 아이템");
+                Label = FText::FromString(Reward.ItemRarity==EItemRarity::Rare?TEXT("랜덤 희귀 아이템"):TEXT("랜덤 일반 아이템"));
+                Details=LOCTEXT("HiddenSingleItem", "선택 후 해당 등급의 아이템 1개를 받습니다.");
+                break;
+            case ERewardKind::RandomItemPair:
+                Label=FText::FromString(Reward.ItemRarity==EItemRarity::Rare?TEXT("희귀 랜덤 아이템 ×2"):TEXT("일반 랜덤 아이템 ×2"));
+                Details=LOCTEXT("HiddenItemPair", "선택 후 아이템 2개를 받습니다. 같은 아이템이 중복될 수 있습니다.");
                 break;
             case ERewardKind::Item:
                 Transactions->Items->GetItem(Reward.DefinitionId, Item);

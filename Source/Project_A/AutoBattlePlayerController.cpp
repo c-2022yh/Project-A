@@ -6,6 +6,7 @@
 #include "BoardManager.h"
 #include "BoardTile.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/World.h"
 #include "GameFramework/HUD.h"
@@ -231,6 +232,38 @@ ABoardManager* AAutoBattlePlayerController::GetBoardManager() const
     return IsValid(Mode) ? Mode->BoardManager.Get() : nullptr;
 }
 
+float AAutoBattlePlayerController::ScreenSelectionScore(FVector2D Point, const FBox2D& Bounds, FVector2D Padding, FVector2D Offset)
+{
+    if (!Bounds.bIsValid) return -1.f;
+    const FVector2D Center=Bounds.GetCenter()+Offset;
+    const FVector2D Extent=Bounds.GetExtent()+Padding.ComponentMax(FVector2D::ZeroVector);
+    const FVector2D Delta=Point-Center;
+    if (FMath::Abs(Delta.X)>Extent.X || FMath::Abs(Delta.Y)>Extent.Y) return -1.f;
+    return FMath::Square(Delta.X/FMath::Max(1.,Extent.X))+FMath::Square(Delta.Y/FMath::Max(1.,Extent.Y));
+}
+
+ABattleUnitBase* AAutoBattlePlayerController::FindUnitAtScreenPosition(FVector2D Point) const
+{
+    const auto* Mode=GetWorld()?GetWorld()->GetAuthGameMode<AAutoBattleGameMode>():nullptr;
+    if (!Mode) return nullptr;
+    int32 Width=0,Height=0;GetViewportSize(Width,Height);
+    const float Scale=FMath::Max(.5f,FMath::Min(Width/1920.f,Height/1080.f));
+    float Best=TNumericLimits<float>::Max();ABattleUnitBase* Result=nullptr;
+    for (ABattleUnitBase* Unit:Mode->BattleUnits)
+    {
+        if (!IsValid(Unit)||!Unit->IsAlive()||Unit->IsHidden()||!Unit->Body||!Unit->Body->GetSkeletalMeshAsset()) continue;
+        const FBox Box=Unit->Body->Bounds.GetBox();FBox2D Screen(ForceInit);
+        for(int32 I=0;I<8;++I)
+        {
+            FVector2D P;
+            if(ProjectWorldLocationToScreen(FVector(I&1?Box.Max.X:Box.Min.X,I&2?Box.Max.Y:Box.Min.Y,I&4?Box.Max.Z:Box.Min.Z),P,true))Screen+=P;
+        }
+        const float Score=ScreenSelectionScore(Point,Screen,UnitClickPadding*Scale,UnitClickOffset*Scale);
+        if(Score>=0 && Score<Best){Best=Score;Result=Unit;}
+    }
+    return Result;
+}
+
 bool AAutoBattlePlayerController::GetBoardClickHit(FHitResult& Hit)
 {
     Hit = FHitResult();
@@ -239,6 +272,15 @@ bool AAutoBattlePlayerController::GetBoardClickHit(FHitResult& Hit)
     FVector RayOrigin;
     FVector RayDirection;
     if (!DeprojectMousePositionToWorld(RayOrigin, RayDirection)) return false;
+
+    // 바닥의 캡슐 대신 화면에 그려진 몸체와 머리를 기준으로 먼저 선택한다.
+    float MouseX=0,MouseY=0;
+    if(GetMousePosition(MouseX,MouseY))
+        if(ABattleUnitBase* Unit=FindUnitAtScreenPosition(FVector2D(MouseX,MouseY)))
+        {
+            Hit.HitObjectHandle=FActorInstanceHandle(Unit);Hit.Component=Unit->SelectionCollision;
+            Hit.Location=Hit.ImpactPoint=Unit->GetActorLocation();Hit.bBlockingHit=true;return true;
+        }
 
     // 유닛의 선택 캡슐을 먼저 확인해 바닥보다 위의 몸통/머리도 클릭할 수 있게 한다.
     // 캡슐은 단순 충돌이며, 타일의 정확한 모양 판정은 아래 기존 복잡 충돌 경로를 유지한다.

@@ -359,6 +359,9 @@ struct PROJECT_A_API FUnitDefinition : public FTableRowBase
     UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="화면에 표시할 유닛 이름. 비워두면 기존 RowName을 표시한다.")) FText DisplayName;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="UI") TObjectPtr<UTexture2D> Portrait = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1", ClampMax="5", ToolTip="1~5코스트 분류. 초기화 시 범위를 검사하며 현재 상점 구매 가격은 별도 Offer.Cost를 사용한다.")) int32 Cost = 1;
+    // 적 전용 유닛만 체크한다. 전투 생성과 테스트 목록에서는 제외하지 않는다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(DisplayName="Exclude From Shop", ToolTip="체크하면 상점과 유닛 보상 후보에서 제외한다. 적 편성 및 전투 테스트에서는 계속 사용할 수 있다."))
+    bool bExcludeFromShop = false;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="1성 원본 능력치. 성급 배율과 영구 성장, 장비, 임시 효과를 적용해 최종 능력치를 계산한다.")) FUnitStats BaseStats;
     // 새 행은 스킬 BP 클래스만 장착한다. 설정과 실행 상태는 스킬 객체가 소유한다.
     UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="장착할 스킬 BP/C++ 클래스 목록. 액티브 최대 1개, 패시브 여러 개. 스킬 수치는 각 스킬 BP에서 설정한다.")) TArray<TSubclassOf<UUnitSkillBase>> SkillClasses;

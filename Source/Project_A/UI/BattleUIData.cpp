@@ -15,6 +15,12 @@
 
 namespace BattleUIData
 {
+    FUnitStats BaseStatsForDisplay(const ABattleUnitBase* Unit)
+    {
+        FUnitStats Base=Unit?Unit->Definition.BaseStats:FUnitStats();
+        if(Unit){Base.MaxHealth*=UnitProgression::StatMultiplier(Unit->StarLevel);Base.AttackDamage*=UnitProgression::StatMultiplier(Unit->StarLevel);}
+        return Base;
+    }
     struct FSkillFallback { const TCHAR* Name; const TCHAR* Detail; };
     static FSkillFallback Fallback(FName Id)
     {
@@ -50,6 +56,7 @@ namespace BattleUIData
     FString ItemText(const FItemDefinition& Item)
     {
         TArray<FString> Lines;
+        Lines.Add(Item.Rarity==EItemRarity::Rare?TEXT("희귀 아이템"):TEXT("일반 아이템"));
         const auto Add=[&](const TCHAR* Label,float Value,bool Percent=false)
         { if (!FMath::IsNearlyZero(Value)) Lines.Add(FString::Printf(TEXT("%s %+g%s"),Label,Percent?Value*100.f:Value,Percent?TEXT("%"):TEXT(""))); };
         const auto& B=Item.Bonuses;

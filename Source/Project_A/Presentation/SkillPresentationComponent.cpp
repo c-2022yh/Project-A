@@ -51,7 +51,7 @@ void USkillPresentationComponent::Play(const FSkillPresentationCue& Cue, bool bS
 }
 
 UNiagaraComponent* USkillPresentationComponent::PlayAt(const FSkillPresentationCue& Cue, const FVector& Position,
-    const FRotator& Direction, bool bSound, bool bAutoDestroy)
+    const FRotator& Direction, bool bSound, bool bAutoDestroy, bool bActivateImmediately)
 {
     ABattleUnitBase* Unit = Cast<ABattleUnitBase>(GetOwner());
     if (!IsValid(Unit)) return nullptr;
@@ -60,7 +60,7 @@ UNiagaraComponent* USkillPresentationComponent::PlayAt(const FSkillPresentationC
     if (bSound && Cue.Sound) UGameplayStatics::PlaySoundAtLocation(Unit, Cue.Sound, Location,
         FMath::Max(0.f, Cue.Volume), FMath::Max(0.01f, Cue.Pitch));
     return Cue.Effect ? UNiagaraFunctionLibrary::SpawnSystemAtLocation(Unit, Cue.Effect, Location,
-        (Direction.Quaternion() * Cue.Rotation.Quaternion()).Rotator(), Cue.Scale, bAutoDestroy, true) : nullptr;
+        (Direction.Quaternion() * Cue.Rotation.Quaternion()).Rotator(), Cue.Scale, bAutoDestroy, bActivateImmediately) : nullptr;
 }
 
 void USkillPresentationComponent::Track(FName EffectId, ESkillVisualState Kind, UUnitSkillBase* Source, const FSkillStatePresentation& Settings)
