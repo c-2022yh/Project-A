@@ -117,26 +117,32 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
         const FLinearColor Color=Allowed?Style->Accent:Red;
         P.Box(PanelRect(0,0,W,H),Style->Background,CornerRadius,Color);
         P.Text(Allowed?TEXT("여기에 놓아 판매"):TEXT("지금은 판매할 수 없습니다"),W*.35f,H*.25f,32,Color);
-        if(Allowed)P.Text(FString::Printf(TEXT("판매 가격  %d 골드 · 장착 아이템은 보관함으로 반환"),Price),W*.3f,H*.55f,21);
+        if(Allowed)
+        {
+            P.Text(TEXT("판매 가격"),W*.3f,H*.55f,21);
+            P.Gold(Price,W*.3f+110,H*.55f,21);
+            P.Text(TEXT("장착 아이템은 보관함으로 반환"),W*.3f,H*.55f+34,17,Muted);
+        }
         else P.Text(TEXT("전투 중에는 대기석의 아군만 판매할 수 있습니다."),W*.3f,H*.55f,19,Muted);
         return P.Layer;
     }
     P.Box(PanelRect(0,0,W,H),Style->Background,CornerRadius,Style->Outline);
     auto* Shop=Manager->Shop.Get();const bool Reward=Manager->GetMatchState().Phase==EShopPhase::RewardSelection;
     P.Text(Reward?TEXT("보상 선택 · 하나를 선택하세요"):TEXT("유닛 상점"),22,13,24,Style->Accent);
-    P.Text(FString::Printf(TEXT("골드  %d"),Shop->GetGold()),W-175,15,22,Style->Accent);
-    const auto Button=[&](const TCHAR* Label,FVector2D Position,FVector2D Size,EBattleHUDAction Action,const TCHAR* Key)
+    P.Gold(Shop->GetGold(),W-175,15,22);
+    const auto Button=[&](const TCHAR* Label,FVector2D Position,FVector2D Size,EBattleHUDAction Action,const TCHAR* Key,int32 Cost=-1)
     {
         const auto ButtonRect=PanelRect(Position.X,Position.Y,Size.X,Size.Y);
         P.Box(ButtonRect,HoverKey==Key?Style->Card:Style->Background,6,Style->Outline);
         const auto Lines=Wrap(Label,Size.X-20,Font(*Style,16));
-        float Y=Position.Y+FMath::Max(6.f,static_cast<float>((Size.Y-Lines.Num()*22)*.5));
+        float Y=Position.Y+FMath::Max(6.f,static_cast<float>((Size.Y-(Cost>=0?26.f:0.f)-Lines.Num()*22)*.5));
         for(const auto& Line:Lines){P.Text(Line,Position.X+10,Y,16);Y+=22;}
+        if(Cost>=0)P.Gold(Cost,Position.X+10,Position.Y+Size.Y-28,16);
         FBattleHUDHit Hit;Hit.Region=EBattleHUDRegion::Shop;Hit.Action=Action;Hit.Key=Key;Hit.Rect=ButtonRect;AddHit(MoveTemp(Hit));
     };
     if(!Reward)
     {
-        Button(TEXT("새로고침\n2 골드"),Style->ShopRerollPosition,Style->ShopRerollSize,EBattleHUDAction::Reroll,TEXT("Reroll"));
+        Button(TEXT("새로고침"),Style->ShopRerollPosition,Style->ShopRerollSize,EBattleHUDAction::Reroll,TEXT("Reroll"),2);
         Button(Shop->IsShopLocked()?TEXT("잠금 해제"):TEXT("상점 잠금"),Style->ShopLockPosition,Style->ShopLockSize,EBattleHUDAction::Lock,TEXT("Lock"));
     }
     const auto Offers=Shop->GetOffers();const auto Rewards=Shop->GetRewards();
@@ -151,7 +157,7 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
             const auto& Offer=Rewards[I];Valid=true;
             if(Offer.Kind==ERewardKind::Unit){const auto* Def=FindDefinition(Offer.DefinitionId);Label=Def?Def->DisplayName.ToString():Offer.DefinitionId.ToString();Icon=Def?Def->Portrait.Get():nullptr;Sub=FString::ChrN(Offer.Stars,TCHAR(0x2605))+TEXT(" 유닛");}
             else if(Offer.Kind==ERewardKind::Item){FItemDefinition Item;ItemCard=true;if(Manager->Items&&Manager->Items->GetItem(Offer.DefinitionId,Item)){Label=Item.Label.ToString();Icon=Item.Icon;Detail=BattleUIData::ItemText(Item);Sub=Item.Rarity==EItemRarity::Rare?TEXT("희귀 아이템"):TEXT("일반 아이템");}}
-            else if(Offer.Kind==ERewardKind::Gold){Label=FString::Printf(TEXT("%d 골드"),Offer.GoldAmount);Sub=TEXT("골드 보상");}
+            else if(Offer.Kind==ERewardKind::Gold){Icon=Style->GoldIcon;Label=FString::Printf(TEXT("%d 골드"),Offer.GoldAmount);Sub=TEXT("골드 보상");}
             else if(Offer.Kind==ERewardKind::RandomUnit){Label=TEXT("무작위 유닛");Sub=FString::Printf(TEXT("%d코스트 · %d성"),Offer.UnitCost,Offer.Stars);}
             else if(Offer.Kind==ERewardKind::RandomItem)
             {
@@ -179,7 +185,8 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
         P.Icon(Icon?Icon:(ItemCard?Style->DefaultItemIcon.Get():Style->DefaultUnitPortrait.Get()),PanelRect(X+10,Y+11,Pic,Pic),Label,Style->Outline);
         const auto LabelLines=Wrap(Label,CW-Pic-30,Font(*Style,19));
         for(int32 Line=0;Line<FMath::Min(2,LabelLines.Num());++Line)P.Text(LabelLines[Line],X+Pic+20,Y+19+Line*25,19);
-        P.Text(Sub,X+Pic+20,Y+85,17,Style->Accent);
+        if(!Reward&&Valid)P.Gold(Offers[I].Cost,X+Pic+20,Y+85,17);
+        else P.Text(Sub,X+Pic+20,Y+85,17,Style->Accent);
         FBattleHUDHit Hit;Hit.Region=EBattleHUDRegion::Shop;Hit.Action=Reward?EBattleHUDAction::Reward:EBattleHUDAction::Buy;
         Hit.Key=Key;Hit.Rect=PanelRect(X,Y,CW,CH);Hit.Index=I;Hit.Revision=Reward?Shop->GetRewardRevision():Shop->GetShopRevision();
         if(!Detail.IsEmpty()){Hit.Title=Label;Hit.Detail=Detail;Hit.Icon=Icon;}AddHit(MoveTemp(Hit));

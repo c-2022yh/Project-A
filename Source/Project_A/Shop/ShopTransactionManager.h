@@ -4,10 +4,12 @@
 #include "RosterManager.h"
 #include "ShopTypes.h"
 #include "../Presentation/MergeMaterialVisual.h"
+#include "../Audio/BattleAudioSettings.h"
 #include "ShopTransactionManager.generated.h"
 
 class AItemManager;
 class AShopManager;
+DECLARE_MULTICAST_DELEGATE_OneParam(FShopActionAudio,EBattleAudioEvent);
 
 UCLASS(Blueprintable)
 class PROJECT_A_API AShopTransactionManager : public AActor
@@ -15,6 +17,7 @@ class PROJECT_A_API AShopTransactionManager : public AActor
     GENERATED_BODY()
 
 public:
+    FShopActionAudio OnActionAudio;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Transactions", meta=(ExposeOnSpawn=true))
     TObjectPtr<AShopManager> Shop;
 
@@ -72,6 +75,7 @@ public:
     FShopMatchState GetMatchState() const;
 
 private:
+    void NotifyActionAudio(EBattleAudioEvent Event);
     struct FMergePresentation
     {
         TWeakObjectPtr<ABattleUnitBase> ResultUnit;

@@ -94,6 +94,8 @@ bool AAutoBattleGameMode::InitializeMainMapShop()
                 Odds.CostWeights = Definition->ShopCostWeights;
                 Shop.UnifiedRoundOdds.Add(Round, MoveTemp(Odds));
             }
+            // 마지막 라운드는 보상 선택 없이 종료하므로 보상 풀은 검사하지 않는다.
+            if (Round == 5) continue;
             for (const FRewardOffer& Reward : Definition->RewardPool)
             {
                 if (Reward.Weight == 0.f) continue;
@@ -110,9 +112,13 @@ bool AAutoBattleGameMode::InitializeMainMapShop()
                     (Reward.Kind == ERewardKind::Unit || Reward.Kind == ERewardKind::RandomUnit) ? Reward.Stars
                         : Reward.Kind == ERewardKind::Gold ? Reward.GoldAmount : 0);
                 if(Reward.Kind==ERewardKind::RandomItem||Reward.Kind==ERewardKind::RandomItemPair)Key+=FString::Printf(TEXT(":Rarity%d"),static_cast<int32>(Reward.ItemRarity));
-                if (!Valid || !FMath::IsFinite(Reward.Weight) || Reward.Weight <= 0.f || Unique.Contains(Key))
+                const TCHAR* Failure = !FMath::IsFinite(Reward.Weight) || Reward.Weight < 0.f
+                    ? TEXT("Weight must be finite and positive (zero disables the candidate)")
+                    : Unique.Contains(Key) ? TEXT("Duplicate reward candidate; combine its Weight into one entry")
+                    : !Valid ? TEXT("No eligible unit/item in the selected pool, or invalid reward settings") : nullptr;
+                if (Failure)
                 {
-                    ManagedError(FString::Printf(TEXT("Invalid or duplicate reward in unified round R%d: %s"), Round, *Key));
+                    ManagedError(FString::Printf(TEXT("Invalid reward in unified round R%d: %s; %s"), Round, *Key, Failure));
                     return false;
                 }
                 Unique.Add(Key);
@@ -189,6 +195,28 @@ FShopMatchState AAutoBattleGameMode::GetShopMatchState_Implementation() const
     return {Phase, CurrentRound, MaxBoardUnits, ManagedLastOutcome == TEXT("Victory"), LastClearGoldAwarded};
 }
 
+bool AAutoBattleGameMode::PrepareManagedRewardPreview(int32 CompletedRound)
+{
+    const int32 NextRound = CompletedRound + 1;
+    if (NextRound < 2 || NextRound > 5 || !RestoreManagedUnits()) return false;
+    if (RewardPreviewRound == NextRound) return true;
+    if (bUseRoundEnemyFormations || !RoundsTable.IsNull())
+    {
+        FString Error;
+        if (!PrepareManagedEnemies(NextRound, Error))
+        {
+            ManagedError(FString::Printf(TEXT("Round %d reward preview: %s"), NextRound, *Error));
+            return false;
+        }
+    }
+    const auto* NextDefinition = GetUnifiedRound(NextRound);
+    MaxBoardUnits = NextDefinition ? NextDefinition->MaxDeployedUnits : NextRound + 1;
+    RewardPreviewRound = NextRound;
+    RefreshRoundDisplay();
+    UE_LOG(LogTemp, Display, TEXT("REWARD_NEXT_ROUND_READY: rewardSource=R%d preview=R%d limit=%d"), CompletedRound, NextRound, MaxBoardUnits);
+    return true;
+}
+
 void AAutoBattleGameMode::ManagedRewardRequested(int32 CompletedRoundNumber, FGuid RewardRequestId)
 {
     if (CompletedRoundNumber != CurrentRound || GetManagedRoundPhase() != 4
@@ -200,7 +228,7 @@ void AAutoBattleGameMode::ManagedRewardRequested(int32 CompletedRoundNumber, FGu
         if (!Row || !IsValid(MainMapShop)) { ManagedError(TEXT("Unified reward pool missing.")); return; }
         MainMapShop->Shop->RewardPool = Row->RewardPool;
     }
-    if (!IsValid(MainMapShop) || !RestoreManagedUnits())
+    if (!IsValid(MainMapShop) || !PrepareManagedRewardPreview(CompletedRoundNumber))
     {
         ManagedError(TEXT("Could not restore participants for rewards"));
         return;
@@ -212,7 +240,7 @@ void AAutoBattleGameMode::ManagedRewardRequested(int32 CompletedRoundNumber, FGu
         ManagedError(TEXT("Shop could not open the requested rewards"));
         return;
     }
-    StatusMessage = FString::Printf(TEXT("Round %d: choose a reward."), CompletedRoundNumber);
+    StatusMessage = FString::Printf(TEXT("Round %d: choose a reward and prepare."), GetDisplayedRound());
     SetBattleHUDHiddenForResult(true);
     UE_LOG(LogTemp, Display, TEXT("MAINMAP_SHOP_REWARD_OPEN: round=%d"), CompletedRoundNumber);
 }

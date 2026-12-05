@@ -75,6 +75,7 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Status Widget") bool bShowStatusWidget = true;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Status Widget") TSoftClassPtr<UUnitStatusWidget> StatusWidgetClass;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Status Widget") float StatusWidgetHeightOffset = 18.f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Status Widget", meta=(ClampMin="8",ClampMax="64",ToolTip="머리 위 장착 아이템 아이콘 크기. 기본 36. 실제 화면 픽셀은 HUD 배율에 따라 달라진다.")) float StatusItemIconSize = 36.f;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Unit|Board") TObjectPtr<ABoardManager> BoardManager = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Setup") FDataTableRowHandle UnitData;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, BlueprintSetter=SetTeamType, Category="Unit|Setup") EBattleTeam TeamType = EBattleTeam::Player;

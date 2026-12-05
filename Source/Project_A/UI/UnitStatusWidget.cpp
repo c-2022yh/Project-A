@@ -14,8 +14,15 @@ UUnitStatusWidget::UUnitStatusWidget(const FObjectInitializer& ObjectInitializer
 
 FVector2D UUnitStatusWidget::GetStatusDrawSize() const
 {
-    return FVector2D(FMath::Max(40.f, BarWidth) + 4.f,
+    return FVector2D(FMath::Max(FMath::Max(40.f, BarWidth),3.f*(FMath::Max(8.f,ItemIconSize)+3.f)) + 4.f,
         FMath::Max(8.f, ItemIconSize) + FMath::Max(3.f, HealthHeight) + FMath::Max(2.f, ManaHeight) + 12.f);
+}
+
+void UUnitStatusWidget::SetEquipmentIconSize(float Size)
+{
+    ItemIconSize=FMath::Clamp(Size,8.f,64.f);
+    SetMinimumDesiredSize(GetStatusDrawSize());
+    InvalidateLayoutAndVolatility();
 }
 
 void UUnitStatusWidget::BindUnit()

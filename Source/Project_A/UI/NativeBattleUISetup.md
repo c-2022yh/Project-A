@@ -1,5 +1,67 @@
 # C++ 전투 HUD 설정과 확인
 
+## 보상 선택 중 다음 라운드 미리보기 (2026-12-06)
+
+R1~R4 승리 후 참가 유닛을 복구하고 다음 라운드 적 편성을 생성한 뒤 보상 카드를 연다. 오른쪽 라운드 표시는 다음 라운드이며 `배치 인원 현재 / 한도`도 다음 라운드의 Max Deployed Units를 사용한다. 보상 후보와 클리어 골드는 완료한 라운드의 DT 설정을 유지한다. 보상 수령 후 준비 단계로 진입할 때는 미리 생성한 적을 다시 생성하지 않는다.
+
+머리 위 장착 아이템은 `BP_UnitBase → 클래스 디폴트 → Unit → Status Widget → Status Item Icon Size`에서 크기를 조절한다. 기본 36이며 위젯 높이와 너비도 맞춰 세 아이콘이 잘리지 않게 한다.
+
+상태 이미지 위치: `/Game/BluePrints/Units/UnitBase/BP_UnitBase`의 컴포넌트 `ArmorBreakIcon`(방어력 감소), `MagicResistBreakIcon`(마법 저항력 감소)을 선택하고 Sprite에 Texture2D를 지정한다. 위치와 Scale은 컴포넌트 Transform에서 조절한다. Hidden In Game은 유지하며 C++가 효과 적용/해제에 맞춰 토글한다.
+
+## 마지막 라운드와 아이템 설명 (2026-12-06)
+
+`DT_Rounds → R5 → Reward Pool`은 비워도 된다. 5라운드는 보상 풀 검사를 생략하며, 승리 연출이 끝나면 보상 선택 없이 최종 승리 결과로 전환한다. R5의 적 편성·출전 한도·전투 시간·상점 확률은 기존대로 사용한다. R1~R4는 유효한 서로 다른 보상 후보가 최소 4개 필요하다. 가중치 0인 후보는 비활성으로 처리한다.
+
+아이템 툴팁은 등급과 `DT_Items → Description`을 표시한다. Description이 비어 있을 때만 Bonuses에서 능력치 문구를 생성한다. 실제 능력치 적용은 Bonuses를 그대로 사용하므로 설명을 직접 수정한 경우 수치도 별도로 맞춘다.
+
+`/Game/BluePrints/Widget/DA_BattleHUDStyle → Icons → Gold Icon`에 골드 텍스처를 지정한다. 골드 보상 카드의 그림과 상점 보유 골드·유닛 가격·새로고침 비용·판매 가격에 공통 적용한다. 작은 금액 표시는 아이콘 + 숫자로 표시하며, 슬롯이 비어 있으면 기존 골드 문구를 사용한다. PNG를 임포트한 Texture2D 에셋을 지정하면 된다.
+
+## 거래/결과음과 볼륨 저장 (2026-12-06)
+
+`/Game/Audio/DA_BattleAudioSettings → Sounds`에 음원을 지정한다.
+
+| 항목 | 재생 시점 |
+|---|---|
+| Purchase Sound | 유닛 구매 성공 |
+| Sale Sound | 유닛 판매 성공 |
+| Equip Sound | 아이템 장착 성공 |
+| Reroll Sound | 유료 새로고침 성공 |
+| Reward Sound | 보상 수령 성공 |
+| Victory Sound | 라운드 승리 확정 |
+| Defeat Sound | 패배/시간 초과 확정 |
+
+실패하거나 중복 요청이 거절되면 성공음을 재생하지 않는다. 결과음은 전투마다 한 번만 요청한다.
+빈 사운드 슬롯은 무음이다. `Cue Volume`은 이 전용 효과음들의 기본 볼륨이다.
+
+왼쪽 아이템 패널의 **설정** 버튼에서 전체/BGM/전투 효과음/UI 볼륨을 조절한다.
+슬라이더 드래그 중 바로 반영하고, 놓거나 창을 닫을 때 `ProjectA_AudioPreferences` SaveGame 슬롯에 저장한다.
+다음 실행에서도 불러오며 맵 이동 중에는 GameInstance Subsystem이 유지한다. ESC로 설정 창을 닫을 수 있다.
+기본값 복원은 `DA_BattleAudioSettings → Default Volumes` 값을 사용한다.
+
+Routing과 `/Game/Audio/SC_BattleMusic`, `SC_BattleUI`, `SM_BattleVolumes`는 자동 연결되어 있다.
+전투 효과음은 기존 엔진 Master/자식 클래스 경로를 사용하고, 음악과 UI는 별도 클래스에 연결한다.
+UI 볼륨에는 클릭/호버·거래·결과음이 포함된다. BGM 액터 Volume과 HUD Style UI Sound Volume은 각 재생의 기본 믹스 볼륨이다.
+`/Game/Audio`는 패키징 시 포함하도록 설정했다. 음원 선택과 실제 청음은 에디터에서 진행한다.
+
+## UI 사운드와 배경음악 (2026-12-06)
+
+`/Game/BluePrints/Widget/DA_BattleHUDStyle → Audio`에서 `Hover Sound`, `Click Sound`, `UI Sound Volume`을 지정한다.
+Sound Wave와 Sound Cue를 사용할 수 있다. 빈 슬롯과 볼륨 0은 무음이다.
+호버는 활성 항목에 새로 들어갈 때 한 번, 클릭은 활성 항목을 왼쪽 버튼으로 누를 때 한 번 재생한다.
+위젯 갱신마다 호버음을 반복하지 않으며, 비활성 버튼과 빈 패널 클릭에는 소리가 없다.
+
+배경음악은 `/Game/BluePrints/Audio/BP_BattleMusic`을 레벨에 한 개 배치해 설정한다. C++ 부모는 `BattleMusicActor`다.
+
+- `Music`: 재생할 음원. 비어 있으면 재생하지 않는다.
+- `Volume`: 배경음악 볼륨, 기본 0.35.
+- `Auto Play`: 맵 시작 시 자동 재생.
+- `Loop`: 곡이 끝나면 다시 재생. 음원 자체의 반복 설정을 사용해도 된다.
+- `Fade In Seconds / Fade Out Seconds`: 시작/정지 시 볼륨 전환 시간.
+- `Play Music / Stop Music`: BP에서 수동 제어할 때 호출한다.
+
+이 액터는 거리 감쇠 없는 2D 음악을 재생하고, 맵 종료 시 함께 정지한다. UI 사운드와 별도로 볼륨을 조절한다.
+타이틀 맵과 전투 맵에 각각 배치하면 다른 음악을 지정할 수 있다. 음원은 자동 지정하지 않는다.
+
 ## 성급별 판매가 (2026-12-06)
 
 기본 판매가는 1성=기본 가격, 2성=1코스트는 3골드, 2~5코스트는 `기본 가격 × 3 - 1골드`이다.

@@ -33,6 +33,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="Unit Status") void SetItemIcons(const TArray<UTexture2D*>& Icons);
     void SetEquipment(const TArray<FItemDefinition>& Equipment);
     FVector2D GetStatusDrawSize() const;
+    void SetEquipmentIconSize(float Size);
 
 protected:
     virtual void NativeConstruct() override;

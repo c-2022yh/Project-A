@@ -57,6 +57,12 @@ namespace BattleUIData
     {
         TArray<FString> Lines;
         Lines.Add(Item.Rarity==EItemRarity::Rare?TEXT("희귀 아이템"):TEXT("일반 아이템"));
+        // 직접 작성한 설명을 우선하고, 설명이 없을 때만 능력치를 자동 표시한다.
+        if (!Item.Description.IsEmpty())
+        {
+            Lines.Add(Item.Description.ToString());
+            return FString::Join(Lines,TEXT("\n"));
+        }
         const auto Add=[&](const TCHAR* Label,float Value,bool Percent=false)
         { if (!FMath::IsNearlyZero(Value)) Lines.Add(FString::Printf(TEXT("%s %+g%s"),Label,Percent?Value*100.f:Value,Percent?TEXT("%"):TEXT(""))); };
         const auto& B=Item.Bonuses;
@@ -66,7 +72,6 @@ namespace BattleUIData
         Add(TEXT("주문력"),B.AbilityPowerPercent,true); Add(TEXT("방어력"),B.ArmorPercent,true);
         Add(TEXT("마나 획득"),B.ManaGainPercent,true); Add(TEXT("치명타 확률"),B.CriticalChance,true);
         Add(TEXT("치명타 피해 배율"),B.CriticalMultiplier,true); Add(TEXT("시작 마나"),B.StartMana);
-        if (!Item.Description.IsEmpty()) { Lines.Add(TEXT("")); Lines.Add(Item.Description.ToString()); }
         return FString::Join(Lines,TEXT("\n"));
     }
     FString SkillText(const ABattleUnitBase* Unit,const UUnitSkillBase* Skill)

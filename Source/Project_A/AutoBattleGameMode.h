@@ -218,6 +218,8 @@ public:
     UFUNCTION(BlueprintCallable, Category="Round") void AdvanceRound();
     UFUNCTION(BlueprintCallable, Category="Game") void RestartBattle();
     UFUNCTION(BlueprintPure, Category="Game") int32 GetDeployedPlayerCount() const;
+    // 보상 선택 중에는 다음 전투의 라운드를 표시한다. 보상 지급 기준은 완료한 라운드다.
+    UFUNCTION(BlueprintPure, Category="Game") int32 GetDisplayedRound() const { return RewardPreviewRound > 0 ? RewardPreviewRound : CurrentRound; }
     UFUNCTION(BlueprintPure, Category="Game") int32 GetAliveTeamCount(EBattleTeam Team) const;
 protected:
     // GameMode BP에서 아래 이벤트를 구현하여 단계별 게임 진행을 연결한다.
@@ -242,6 +244,10 @@ protected:
     void ReceiveGamePhaseChanged(EGamePhase Phase);
 
 private:
+    friend class FFinalRoundWithoutRewardTest;
+    friend class FRewardPreviewRoundTest;
+    bool PrepareManagedRewardPreview(int32 CompletedRound);
+    int32 RewardPreviewRound = 0;
     void RefreshRoundDisplay();
     void RemoveRoundDisplay();
     TSharedPtr<SWidget> RoundDisplayRoot;
@@ -286,6 +292,7 @@ private:
     bool ManagedRequestMatches(FName Awaiting, FName IdProperty, FGuid Id) const;
     bool bManagedParticipantsRestored = true;
     FGuid ManagedEncounterId;
+    FGuid LastAudioResultEncounter;
     FTimerHandle RoundClearTimer;
     bool bManagedStartAuthorized = false;
     bool bManagedUnitDragging = false;

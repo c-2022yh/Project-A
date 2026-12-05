@@ -9,10 +9,12 @@ class UCanvasPanel;
 class UBattleHUDWidget;
 class AShopTransactionManager;
 class ABattleUnitBase;
+class USoundBase;
 struct FUnitDefinition;
+DECLARE_MULTICAST_DELEGATE_OneParam(FBattleUISoundRequested, USoundBase*);
 
-enum class EBattleHUDRegion : uint8 { Inventory, Meter, Info, Shop, Tooltip, Result };
-enum class EBattleHUDAction : uint8 { None, Buy, Reroll, Lock, Reward, CloseInfo, Item, Skill, Damage, StartCombat, Restart };
+enum class EBattleHUDRegion : uint8 { Inventory, Meter, Info, Shop, Tooltip, Result, Settings };
+enum class EBattleHUDAction : uint8 { None, Buy, Reroll, Lock, Reward, CloseInfo, Item, Skill, Damage, StartCombat, Restart, AudioSettings, CloseAudioSettings, AudioVolume, ResetAudio };
 struct FBattleHUDHit
 {
     EBattleHUDRegion Region = EBattleHUDRegion::Shop;
@@ -53,12 +55,16 @@ class PROJECT_A_API UBattleHUDWidget : public UUserWidget
 public:
     UBattleHUDWidget(const FObjectInitializer&);
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Battle UI") TObjectPtr<UBattleHUDStyle> Style = nullptr;
+    FBattleUISoundRequested OnUISoundRequested;
     bool IsOverUI(FVector2D ViewportPoint) const;
     bool IsOverSaleArea(FVector2D ViewportPoint) const;
     bool FinishDragOverUI();
     bool IsItemDragActive() const { return !DraggingItem.IsNone(); }
     bool FinishItemDrag();
     void CancelItemDrag();
+    bool IsAudioSettingsOpen() const{return bAudioSettingsOpen;}
+    void SetAudioSettingsOpen(bool bOpen);
+    void EndVolumeDrag();
     void SetFeedback(const FString& Message);
     int32 PaintRegion(EBattleHUDRegion, const FGeometry&, FSlateWindowElementList&, int32 Layer) const;
     FReply PointerMove(EBattleHUDRegion, const FPointerEvent&);
@@ -80,8 +86,11 @@ private:
     UPROPERTY(Transient) TArray<FBattleDamageEntry> DamageRows;
     mutable TArray<FBattleHUDHit> Hits;
     TWeakObjectPtr<ABattleUnitBase> LastInspected;
-    FSlateRect RegionRects[6];
-    bool RegionVisible[6] = {};
+    FSlateRect RegionRects[7];
+    bool RegionVisible[7] = {};
+    bool bAudioSettingsOpen=false;
+    TOptional<FBattleHUDHit> VolumeDragHit;
+    void UpdateVolumeDrag();
     FVector2D RootSize = FVector2D(1920,1080);
     FVector2D DesignOrigin = FVector2D::ZeroVector;
     float DesignScale = 1.f;
@@ -108,6 +117,7 @@ private:
     FVector2D AbsoluteToDesign(FVector2D Point) const;
     void Layout();
     void UpdateHover();
+    void PlayUISound(USoundBase* Sound);
     void Execute(const FBattleHUDHit&);
     void AddHit(FBattleHUDHit Hit) const;
     const FUnitDefinition* FindDefinition(FName UnitId) const;
@@ -117,4 +127,5 @@ private:
     int32 PaintShop(const FGeometry&, FSlateWindowElementList&, int32) const;
     int32 PaintTooltip(const FGeometry&, FSlateWindowElementList&, int32) const;
     int32 PaintResult(const FGeometry&, FSlateWindowElementList&, int32) const;
+    int32 PaintAudioSettings(const FGeometry&, FSlateWindowElementList&, int32) const;
 };

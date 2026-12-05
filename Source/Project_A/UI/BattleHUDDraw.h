@@ -63,6 +63,19 @@ namespace BattleHUDDraw
             FSlateDrawElement::MakeText(E, Layer++, G.ToPaintGeometry(Extent.ComponentMax(FVector2D(1,1)),
                 FSlateLayoutTransform(FVector2D(X*S,Y*S))), Value, FontInfo, ESlateDrawEffect::None, Color);
         }
+        void Gold(int32 Amount, float X, float Y, float Size = 18.f)
+        {
+            if (!Style.GoldIcon)
+            {
+                Text(FString::Printf(TEXT("%d 골드"),Amount),X,Y,Size,Style.Accent);
+                return;
+            }
+            const float Side=Size*1.25f;
+            FSlateBrush Brush; Brush.SetResourceObject(Style.GoldIcon); Brush.DrawAs=ESlateBrushDrawType::Image;
+            FSlateDrawElement::MakeBox(E,Layer++,G.ToPaintGeometry(FVector2D(Side*S,Side*S),
+                FSlateLayoutTransform(FVector2D(X*S,Y*S))),&Brush);
+            Text(FString::FromInt(Amount),X+Side+6.f,Y,Size,Style.Accent);
+        }
         void Icon(UTexture2D* Texture, FSlateRect R, const FString& Fallback, FLinearColor Tint)
         {
             Box(R, FLinearColor(Tint.R*.22f, Tint.G*.22f, Tint.B*.22f,1), 7.f, Tint.CopyWithNewOpacity(.75f));

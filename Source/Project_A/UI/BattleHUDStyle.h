@@ -13,6 +13,7 @@ class PROJECT_A_API UBattleHUDStyle : public UDataAsset
 {
     GENERATED_BODY()
 public:
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Icons", meta=(ToolTip="골드 보상 카드와 보유 골드, 구매/새로고침/판매 금액에 공통 사용. 비워두면 골드 문구를 표시한다.")) TObjectPtr<UTexture2D> GoldIcon = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Audio", meta=(ToolTip="버튼/카드에 마우스가 들어갈 때 한 번 재생한다. 비워두면 무음.")) TObjectPtr<USoundBase> HoverSound = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Audio", meta=(ToolTip="활성화된 UI 항목을 왼쪽 클릭할 때 재생한다. 비워두면 무음.")) TObjectPtr<USoundBase> ClickSound = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Audio", meta=(ClampMin="0",ClampMax="1")) float UISoundVolume = .7f;

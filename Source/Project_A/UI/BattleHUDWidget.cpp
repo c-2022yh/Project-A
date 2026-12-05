@@ -2,6 +2,7 @@
 #include "BattleHUDStyle.h"
 #include "BattleHUDSubsystem.h"
 #include "BattleHUDDraw.h"
+#include "../Audio/BattleAudioSubsystem.h"
 #include "../AutoBattlePlayerController.h"
 #include "../AutoBattleGameMode.h"
 #include "../BattleUnitBase.h"
@@ -26,13 +27,13 @@ TSharedRef<SWidget> UBattleHUDWidget::RebuildWidget()
         if (!WidgetTree) WidgetTree = NewObject<UWidgetTree>(this);
         Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(); WidgetTree->RootWidget = Canvas;
         Canvas->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-        for (int32 I = 0; I < 6; ++I)
+        for (int32 I = 0; I < 7; ++I)
         {
             auto* Panel = CreateWidget<UBattleHUDRegionWidget>(GetOwningPlayer());
             Panel->Owner = this; Panel->Region = static_cast<EBattleHUDRegion>(I);
             Panel->SetIsFocusable(false);
             Panel->SetVisibility(I == 4 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Visible);
-            Canvas->AddChildToCanvas(Panel)->SetZOrder(I == 4 ? 100 : I);
+            Canvas->AddChildToCanvas(Panel)->SetZOrder(I == 4 ? 100 : I==6?90:I);
             Panels.Add(Panel);
         }
     }
@@ -41,7 +42,7 @@ TSharedRef<SWidget> UBattleHUDWidget::RebuildWidget()
 void UBattleHUDWidget::NativeConstruct()
 { Super::NativeConstruct(); if (!Style) Style = NewObject<UBattleHUDStyle>(this); Layout(); }
 void UBattleHUDWidget::NativeDestruct()
-{ CancelItemDrag(); Super::NativeDestruct(); }
+{ EndVolumeDrag();CancelItemDrag(); Super::NativeDestruct(); }
 AShopTransactionManager* UBattleHUDWidget::GetTransactions() const
 { return GetWorld()->GetSubsystem<UBattleHUDSubsystem>()->GetTransactions(); }
 const FUnitDefinition* UBattleHUDWidget::FindDefinition(FName Id) const
@@ -64,7 +65,7 @@ FVector2D UBattleHUDWidget::AbsoluteToDesign(FVector2D P) const
 bool UBattleHUDWidget::IsOverUI(FVector2D P) const
 {
     P = ScreenToDesign(P);
-    for (int32 I=0;I<6;++I) if (RegionVisible[I] && RegionRects[I].ContainsPoint(P)) return true;
+    for (int32 I=0;I<7;++I) if (RegionVisible[I] && RegionRects[I].ContainsPoint(P)) return true;
     return false;
 }
 bool UBattleHUDWidget::IsOverSaleArea(FVector2D P) const
@@ -74,7 +75,7 @@ bool UBattleHUDWidget::IsOverSaleArea(FVector2D P) const
 }
 void UBattleHUDWidget::Layout()
 {
-    if (!Style || Panels.Num()!=6) return;
+    if (!Style || Panels.Num()!=7) return;
     const FVector2D Ref = Style->ReferenceSize.ComponentMax(FVector2D(640,480));
     DesignScale = FMath::Max(.1, FMath::Min(RootSize.X/Ref.X,RootSize.Y/Ref.Y));
     DesignOrigin = (RootSize-Ref*DesignScale)*.5f;
@@ -96,6 +97,8 @@ void UBattleHUDWidget::Layout()
         ||(!Mode->bEnableMainMapRoundTest&&(Mode->CurrentPhase==EGamePhase::RoundClear||Mode->CurrentPhase==EGamePhase::GameOver||Mode->CurrentPhase==EGamePhase::Victory)));
     RegionRects[5]=BattleHUDDraw::PanelRect((Ref.X-520.f)*.5f,(Ref.Y-190.f)*.5f,520.f,190.f);
     RegionVisible[5]=bResult;
+    RegionRects[6]=BattleHUDDraw::PanelRect((Ref.X-520.f)*.5f,100.f,520.f,380.f);
+    RegionVisible[6]=bAudioSettingsOpen;
     const bool bTrading = Manager && Manager->GetMatchState().Phase != EShopPhase::Inactive && Manager->GetMatchState().Phase != EShopPhase::Finished;
     RegionVisible[0] = !bResult&&(bTrading||(Mode&&Mode->bEncounterReady));
     RegionVisible[3] = bTrading&&!bResult;
@@ -125,7 +128,7 @@ void UBattleHUDWidget::Layout()
     const float TipX=bReadingTip?RegionRects[4].Left:FMath::Clamp(static_cast<float>(MouseDesign.X+18),12.f,static_cast<float>(Ref.X-Style->TooltipWidth-12));
     const float TipY=bReadingTip?RegionRects[4].Top:FMath::Clamp(static_cast<float>(MouseDesign.Y+18),12.f,FMath::Max(12.f,static_cast<float>(Ref.Y-TipHeight-12)));
     RegionRects[4]=BattleHUDDraw::PanelRect(TipX,TipY,Style->TooltipWidth,TipHeight);
-    for (int32 I=0;I<6;++I)
+    for (int32 I=0;I<7;++I)
     {
         auto* PanelSlot=Cast<UCanvasPanelSlot>(Panels[I]->Slot);
         const FSlateRect& R=RegionRects[I];
@@ -163,7 +166,7 @@ void UBattleHUDWidget::NativeTick(const FGeometry& G,float Delta)
         bHasMouse=Local.X>=0 && Local.Y>=0 && Local.X<RootSize.X && Local.Y<RootSize.Y;
         MouseDesign=(Local-DesignOrigin)/DesignScale;
     }
-    UpdateItemDrag();
+    UpdateVolumeDrag();UpdateItemDrag();
     UpdateHover(); Layout(); InvalidateLayoutAndVolatility();
     for (const auto& Panel:Panels) Panel->InvalidateLayoutAndVolatility();
 }
@@ -184,10 +187,39 @@ void UBattleHUDWidget::UpdateHover()
         const auto& Hit=Hits[I];
         if (!RegionVisible[static_cast<int32>(Hit.Region)] || !Hit.Rect.ContainsPoint(MouseDesign)) continue;
         HoverKey=Hit.Key; TooltipTitle=Hit.Title; TooltipDetail=Hit.Detail; TooltipIcon=Hit.Icon;
-        if(Hit.bEnabled&&HoverKey!=PreviousHover&&Style&&Style->HoverSound&&Style->UISoundVolume>0.f)
-            UGameplayStatics::PlaySound2D(this,Style->HoverSound,Style->UISoundVolume);
+        if(Hit.bEnabled&&HoverKey!=PreviousHover&&Style)PlayUISound(Style->HoverSound);
         return;
     }
+}
+void UBattleHUDWidget::PlayUISound(USoundBase* Sound)
+{
+    if(!Sound||!Style||Style->UISoundVolume<=0.f)return;
+    OnUISoundRequested.Broadcast(Sound);
+    if(auto* Audio=UBattleAudioSubsystem::Find(this))Audio->PlayUI(Sound,Style->UISoundVolume);
+    else UGameplayStatics::PlaySound2D(this,Sound,FMath::Clamp(Style->UISoundVolume,0.f,1.f));
+}
+void UBattleHUDWidget::SetAudioSettingsOpen(bool bOpen)
+{
+    if(!bOpen)EndVolumeDrag();
+    HoverKey.Reset();TooltipTitle.Reset();TooltipDetail.Reset();TooltipIcon=nullptr;
+    bAudioSettingsOpen=bOpen;Layout();
+}
+void UBattleHUDWidget::UpdateVolumeDrag()
+{
+    if(!VolumeDragHit.IsSet())return;
+    if(auto* Audio=UBattleAudioSubsystem::Find(this))
+    {
+        const auto& Hit=VolumeDragHit.GetValue();
+        const float Value=FMath::Clamp(static_cast<float>((MouseDesign.X-Hit.Rect.Left)/FMath::Max(1.f,Hit.Rect.Right-Hit.Rect.Left)),0.f,1.f);
+        auto Volumes=Audio->GetVolumes();
+        switch(Hit.Index){case 0:Volumes.Master=Value;break;case 1:Volumes.Music=Value;break;case 2:Volumes.Effects=Value;break;case 3:Volumes.UI=Value;break;default:return;}
+        Audio->SetVolumes(Volumes,false);
+    }
+}
+void UBattleHUDWidget::EndVolumeDrag()
+{
+    if(!VolumeDragHit.IsSet())return;
+    VolumeDragHit.Reset();if(auto* Audio=UBattleAudioSubsystem::Find(this))Audio->SavePreferences();
 }
 void UBattleHUDWidget::SetFeedback(const FString& Message) { Feedback=Message; FeedbackSeconds=3.f; }
 bool UBattleHUDWidget::FinishDragOverUI()
@@ -200,7 +232,7 @@ bool UBattleHUDWidget::FinishDragOverUI()
     PC->CancelUnitDrag(); return false;
 }
 FReply UBattleHUDWidget::PointerMove(EBattleHUDRegion Region,const FPointerEvent& E)
-{ MouseDesign=AbsoluteToDesign(E.GetScreenSpacePosition()); bHasMouse=true; UpdateItemDrag(); UpdateHover(); return FReply::Handled(); }
+{ MouseDesign=AbsoluteToDesign(E.GetScreenSpacePosition()); bHasMouse=true; UpdateVolumeDrag();UpdateItemDrag(); UpdateHover(); return FReply::Handled(); }
 void UBattleHUDWidget::PointerLeave(EBattleHUDRegion Region)
 { /* 다음 Tick에서 전체 화면 좌표로 호버를 갱신한다. */ }
 FReply UBattleHUDWidget::PointerDown(EBattleHUDRegion Region,const FPointerEvent& E)
@@ -208,8 +240,9 @@ FReply UBattleHUDWidget::PointerDown(EBattleHUDRegion Region,const FPointerEvent
     if (E.GetEffectingButton()!=EKeys::LeftMouseButton) return FReply::Unhandled();
     MouseDesign=AbsoluteToDesign(E.GetScreenSpacePosition()); PressedKey.Reset(); PressedHit.Reset();
     for (int32 I=Hits.Num()-1;I>=0;--I) if (Hits[I].Region==Region && Hits[I].Rect.ContainsPoint(MouseDesign)) { PressedKey=Hits[I].Key; PressedHit=Hits[I]; break; }
-    if(PressedHit.IsSet()&&PressedHit->bEnabled&&Style&&Style->ClickSound&&Style->UISoundVolume>0.f)
-        UGameplayStatics::PlaySound2D(this,Style->ClickSound,Style->UISoundVolume);
+    if(PressedHit.IsSet()&&PressedHit->bEnabled&&Style)PlayUISound(Style->ClickSound);
+    if(PressedHit.IsSet()&&PressedHit->Action==EBattleHUDAction::AudioVolume&&PressedHit->bEnabled)
+    {VolumeDragHit=PressedHit;UpdateVolumeDrag();return FReply::Handled().CaptureMouse(Panels[6]->TakeWidget());}
     if(Region==EBattleHUDRegion::Inventory && PressedHit.IsSet() && !PressedHit->ItemId.IsNone() && BeginItemDrag(PressedHit->ItemId))
         return FReply::Handled().CaptureMouse(Panels[0]->TakeWidget());
     return FReply::Handled();
@@ -217,6 +250,8 @@ FReply UBattleHUDWidget::PointerDown(EBattleHUDRegion Region,const FPointerEvent
 FReply UBattleHUDWidget::PointerUp(EBattleHUDRegion Region,const FPointerEvent& E)
 {
     if (E.GetEffectingButton()!=EKeys::LeftMouseButton) return FReply::Unhandled();
+    if(VolumeDragHit.IsSet())
+    {MouseDesign=AbsoluteToDesign(E.GetScreenSpacePosition());UpdateVolumeDrag();EndVolumeDrag();PressedKey.Reset();PressedHit.Reset();return FReply::Handled().ReleaseMouseCapture();}
     if(IsItemDragActive())
     {
         MouseDesign=AbsoluteToDesign(E.GetScreenSpacePosition());UpdateItemDrag();FinishItemDrag();
@@ -249,6 +284,9 @@ FReply UBattleHUDWidget::Wheel(EBattleHUDRegion Region,const FPointerEvent& E)
 void UBattleHUDWidget::Execute(const FBattleHUDHit& Hit)
 {
     if (!Hit.bEnabled) return;
+    if(Hit.Action==EBattleHUDAction::AudioSettings){SetAudioSettingsOpen(!bAudioSettingsOpen);return;}
+    if(Hit.Action==EBattleHUDAction::CloseAudioSettings){SetAudioSettingsOpen(false);return;}
+    if(Hit.Action==EBattleHUDAction::ResetAudio){if(auto* Audio=UBattleAudioSubsystem::Find(this))Audio->ResetVolumes();return;}
     if(Hit.Action==EBattleHUDAction::StartCombat||Hit.Action==EBattleHUDAction::Restart)
     {
         if(auto* PC=Cast<AAutoBattlePlayerController>(GetOwningPlayer()))
@@ -288,6 +326,7 @@ int32 UBattleHUDWidget::PaintRegion(EBattleHUDRegion R,const FGeometry& G,FSlate
         case EBattleHUDRegion::Shop:return PaintShop(G,E,Layer);
         case EBattleHUDRegion::Tooltip:return PaintTooltip(G,E,Layer);
         case EBattleHUDRegion::Result:return PaintResult(G,E,Layer);
+        case EBattleHUDRegion::Settings:return PaintAudioSettings(G,E,Layer);
     }
     return Layer;
 }
@@ -328,4 +367,4 @@ FReply UBattleHUDRegionWidget::NativeOnMouseButtonDown(const FGeometry& G,const 
 FReply UBattleHUDRegionWidget::NativeOnMouseButtonUp(const FGeometry& G,const FPointerEvent& E) { return Owner.IsValid()?Owner->PointerUp(Region,E):FReply::Unhandled(); }
 FReply UBattleHUDRegionWidget::NativeOnMouseWheel(const FGeometry& G,const FPointerEvent& E) { return Owner.IsValid()?Owner->Wheel(Region,E):FReply::Unhandled(); }
 void UBattleHUDRegionWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& E)
-{ Super::NativeOnMouseCaptureLost(E);if(Owner.IsValid())Owner->CancelItemDrag(); }
+{ Super::NativeOnMouseCaptureLost(E);if(Owner.IsValid()){Owner->EndVolumeDrag();Owner->CancelItemDrag();} }

@@ -436,6 +436,7 @@ void ABattleUnitBase::RefreshStatusWidget()
     StatusWidget->InitWidget();
     if (UUnitStatusWidget* Widget = Cast<UUnitStatusWidget>(StatusWidget->GetUserWidgetObject()))
     {
+        Widget->SetEquipmentIconSize(StatusItemIconSize);
         Widget->SetUnit(this);
         StatusWidget->SetDrawSize(Widget->GetStatusDrawSize());
     }

@@ -22,6 +22,8 @@ int32 UBattleHUDWidget::PaintInventory(const FGeometry& G,FSlateWindowElementLis
     P.Text(CanStart?TEXT("전투 시작"):Mode&&Mode->CurrentPhase==EGamePhase::Combat?TEXT("전투 중"):TEXT("준비 중"),22,28,20,CanStart?Style->Accent:Muted);
     FBattleHUDHit Start;Start.Region=EBattleHUDRegion::Inventory;Start.Action=EBattleHUDAction::StartCombat;Start.Key=TEXT("StartCombat");Start.Rect=StartRect;Start.bEnabled=CanStart;AddHit(MoveTemp(Start));
     if(Mode&&CanStart&&Mode->RemainingPreparationTime>0)P.Text(FString::Printf(TEXT("준비 %d초"),FMath::CeilToInt(Mode->RemainingPreparationTime)),14,77,14,Muted);
+    P.Box(PanelRect(W-62,78,50,28),Style->Card,4,Style->Outline);P.Text(TEXT("설정"),W-54,83,15);
+    FBattleHUDHit Settings;Settings.Region=EBattleHUDRegion::Inventory;Settings.Action=EBattleHUDAction::AudioSettings;Settings.Key=TEXT("Audio.Open");Settings.Rect=PanelRect(W-62,78,50,28);AddHit(Settings);
     P.Text(TEXT("아이템"),14,103,20);
     auto* Manager=GetTransactions(); if(!Manager || !Manager->Items)return P.Layer;
     TArray<FName> Ids; TMap<FName,int32> Counts;
@@ -53,19 +55,24 @@ int32 UBattleHUDWidget::PaintMeter(const FGeometry& G,FSlateWindowElementList& E
     FPainter P{G,E,L,DesignScale,*Style}; const float W=Style->MeterSize.X,H=Style->MeterSize.Y;
     P.Box(PanelRect(0,0,W,H),Style->Background,12,Style->Outline);
     const auto* Mode=GetWorld()->GetAuthGameMode<AAutoBattleGameMode>();
-    if(Mode)P.Text(FString::Printf(TEXT("라운드 %d / %d"),Mode->CurrentRound,Mode->bEnableMainMapRoundTest?5:FMath::Max(1,Mode->MaxRound)),18,14,28,Style->Accent);
-    P.Box(PanelRect(16,58,W-32,1),Style->Outline,0);
-    P.Text(TEXT("피해량"),18,72,25);
+    if(Mode)
+    {
+        P.Text(FString::Printf(TEXT("라운드 %d / %d"),Mode->GetDisplayedRound(),Mode->bEnableMainMapRoundTest?5:FMath::Max(1,Mode->MaxRound)),18,14,28,Style->Accent);
+        const int32 Deployed=Mode->GetDeployedPlayerCount();
+        P.Text(FString::Printf(TEXT("배치 인원  %d / %d"),Deployed,Mode->MaxBoardUnits),18,53,20,Deployed>Mode->MaxBoardUnits?Red:Style->Accent);
+    }
+    P.Box(PanelRect(16,86,W-32,1),Style->Outline,0);
+    P.Text(TEXT("피해량"),18,100,25);
     const FLinearColor Colors[]={Style->Physical,Style->Magical,Style->TrueDamage};
     const TCHAR* Names[]={TEXT("물리"),TEXT("마법"),TEXT("고정")};
-    for(int32 I=0;I<3;++I){P.Box(PanelRect(18+I*100,111,12,12),Colors[I],2);P.Text(Names[I],36+I*100,107,14,Muted);}
-    const int32 Rows=FMath::Max(1,FMath::FloorToInt((H-188)/65));
+    for(int32 I=0;I<3;++I){P.Box(PanelRect(18+I*100,139,12,12),Colors[I],2);P.Text(Names[I],36+I*100,135,14,Muted);}
+    const int32 Rows=FMath::Max(1,FMath::FloorToInt((H-216)/65));
     const int32 Start=FMath::Clamp(MeterScroll,0,FMath::Max(0,DamageRows.Num()-Rows));
     float Max=1.f,Total=0.f;
     for(const auto& Row:DamageRows){Max=FMath::Max(Max,Row.Total());Total+=Row.Total();}
     for(int32 I=0;I<Rows && Start+I<DamageRows.Num();++I)
     {
-        const auto& Row=DamageRows[Start+I]; const float Y=141+I*65;
+        const auto& Row=DamageRows[Start+I]; const float Y=169+I*65;
         const FString Key=FString::Printf(TEXT("Damage.%d"),Row.EntryId);
         if(HoverKey==Key)P.Box(PanelRect(10,Y-4,W-20,61),Style->Card,6);
         P.Icon(Row.Portrait?Row.Portrait:Style->DefaultUnitPortrait,PanelRect(16,Y,47,47),Row.Label.ToString(),Style->Outline);
@@ -81,7 +88,7 @@ int32 UBattleHUDWidget::PaintMeter(const FGeometry& G,FSlateWindowElementList& E
             *Number(Row.Physical),Row.Physical/Den*100,*Number(Row.Magical),Row.Magical/Den*100,*Number(Row.TrueDamage),Row.TrueDamage/Den*100,*Number(Row.Total()));
         AddHit(MoveTemp(Hit));
     }
-    if(DamageRows.IsEmpty())P.Text(TEXT("전투 시작 후 집계됩니다."),24,163,16,Muted);
+    if(DamageRows.IsEmpty())P.Text(TEXT("전투 시작 후 집계됩니다."),24,191,16,Muted);
     P.Box(PanelRect(16,H-57,W-32,1),Style->Outline,0);
     P.Text(TEXT("총 피해량"),18,H-43,18);P.Text(Number(Total),W-120,H-45,23,Style->Accent);
     return P.Layer;

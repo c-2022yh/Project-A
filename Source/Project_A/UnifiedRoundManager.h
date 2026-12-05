@@ -57,6 +57,7 @@ public:
 protected:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 private:
+    friend class FFinalRoundWithoutRewardTest;
     const FAutoBattleRoundDefinition* Definition(int32 Round) const;
     void SetPhase(uint8 Phase);
     void RequestPreparation(int32 Round);

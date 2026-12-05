@@ -1,4 +1,5 @@
 #include "BattleMusicActor.h"
+#include "BattleAudioSubsystem.h"
 #include "Components/AudioComponent.h"
 #include "Sound/SoundBase.h"
 
@@ -10,6 +11,9 @@ ABattleMusicActor::ABattleMusicActor()
     MusicAudio->bAutoActivate=false;
     MusicAudio->bAutoDestroy=false;
     MusicAudio->bAllowSpatialization=false;
+    MusicAudio->bOverrideAttenuation=true;
+    MusicAudio->AttenuationOverrides.bAttenuate=false;
+    MusicAudio->AttenuationOverrides.bSpatialize=false;
     MusicAudio->bIsUISound=true;
     MusicAudio->bStopWhenOwnerDestroyed=true;
 }
@@ -28,10 +32,12 @@ void ABattleMusicActor::PlayMusic()
     MusicAudio->Stop();
     MusicAudio->SetSound(Music);
     if(!Music)return;
+    if(auto* Audio=UBattleAudioSubsystem::Find(this))Audio->ConfigureMusic(MusicAudio);
     bMusicRequested=true;
     const float Level=FMath::Clamp(Volume,0.f,1.f);
-    if(FadeInSeconds>0.f)MusicAudio->FadeIn(FadeInSeconds,Level);
-    else{MusicAudio->SetVolumeMultiplier(Level);MusicAudio->Play();}
+    MusicAudio->SetVolumeMultiplier(Level);
+    if(FadeInSeconds>0.f)MusicAudio->FadeIn(FadeInSeconds,1.f);
+    else MusicAudio->Play();
 }
 
 void ABattleMusicActor::StopMusic()

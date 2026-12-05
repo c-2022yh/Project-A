@@ -1,6 +1,7 @@
 #include "BattleHUDSubsystem.h"
 #include "BattleHUDWidget.h"
 #include "BattleHUDStyle.h"
+#include "../Audio/BattleAudioSubsystem.h"
 #include "../AutoBattlePlayerController.h"
 #include "../AutoBattleGameMode.h"
 #include "../Shop/ShopTransactionManager.h"
@@ -17,6 +18,7 @@ TStatId UBattleHUDSubsystem::GetStatId() const { RETURN_QUICK_DECLARE_CYCLE_STAT
 void UBattleHUDSubsystem::Tick(float DeltaTime)
 {
     if (!GetWorld() || GetWorld()->GetNetMode() == NM_DedicatedServer) return;
+    if(auto* Audio=UBattleAudioSubsystem::Find(GetWorld()))Audio->EnsureWorld(GetWorld());
     auto* PC = Cast<AAutoBattlePlayerController>(GetWorld()->GetFirstPlayerController());
     auto* Mode=GetWorld()->GetAuthGameMode<AAutoBattleGameMode>();
     // 테스트 맵은 팀원 UI를 사용하고 기존 맵의 HUD는 유지한다.

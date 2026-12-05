@@ -9,6 +9,13 @@
 #include "Components/SceneComponent.h"
 #include "MainMapShopPlacement.h"
 #include "TimerManager.h"
+#include "../Audio/BattleAudioSubsystem.h"
+
+void AShopTransactionManager::NotifyActionAudio(EBattleAudioEvent Event)
+{
+    OnActionAudio.Broadcast(Event);
+    if(auto* Audio=UBattleAudioSubsystem::Find(this))Audio->PlayEvent(Event);
+}
 
 namespace
 {
@@ -273,7 +280,7 @@ ETransactionResult AShopTransactionManager::RequestReroll()
     if (!Match.CanTrade() || Match.Round != Shop->LastPreparedRound) return ETransactionResult::WrongPhase;
 
     const auto Result = Shop->Reroll(Match.Round);
-    if (Result == ETransactionResult::Success) Shop->OnShopChanged.Broadcast();
+    if (Result == ETransactionResult::Success) { NotifyActionAudio(EBattleAudioEvent::Reroll);Shop->OnShopChanged.Broadcast(); }
     return Result;
 }
 
@@ -305,6 +312,7 @@ ETransactionResult AShopTransactionManager::RequestBuy(int32 Slot, int32 OfferRe
     if (Result != ETransactionResult::Success) return Result;
 
     Shop->CommitPurchase(Slot, Offer.Cost);
+    NotifyActionAudio(EBattleAudioEvent::Purchase);
     PlayNewUnitSpawnAnimations(*Roster, PreviousIds);
     FlushMergePresentations();
     Roster->NotifyChanged();
@@ -349,6 +357,7 @@ ETransactionResult AShopTransactionManager::RequestSell(FGuid UnitId)
     if (!CommitChanges(Changes, MoveTemp(Inventory), Match)) return ETransactionResult::ChangeRejected;
 
     Shop->CreditSale(Unit);
+    NotifyActionAudio(EBattleAudioEvent::Sale);
     Roster->NotifyChanged();
     Shop->OnShopChanged.Broadcast();
     return ETransactionResult::Success;
@@ -387,6 +396,7 @@ ETransactionResult AShopTransactionManager::RequestReward(int32 Slot, int32 Sele
         else return ETransactionResult::InvalidSelection;
 
         Shop->CommitReward();
+        NotifyActionAudio(EBattleAudioEvent::Reward);
         if (bUnitReward) PlayNewUnitSpawnAnimations(*Roster, PreviousIds);
         FlushMergePresentations();
         Roster->NotifyChanged();
@@ -468,6 +478,7 @@ ETransactionResult AShopTransactionManager::ChangeEquipment(FGuid UnitId, FName 
 
     Change.bReplaceEquipment = true;
     if (!CommitChanges({ Change }, MoveTemp(Inventory), Match)) return ETransactionResult::ChangeRejected;
+    if(!UnequipSlot.IsSet())NotifyActionAudio(EBattleAudioEvent::Equip);
     Roster->NotifyChanged();
     return ETransactionResult::Success;
 }

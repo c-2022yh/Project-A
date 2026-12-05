@@ -57,7 +57,7 @@ bool AAutoBattlePlayerController::InputKey(const FInputKeyEventArgs& Params)
         {if(Params.Event==IE_Released)UI->GetHUD()->FinishItemDrag();return true;}
     }
     if (Params.Key == EKeys::Escape && Params.Event == IE_Pressed)
-    { CancelUnitDrag(); ClearSelection(); return true; }
+    { if(UI->GetHUD()->IsAudioSettingsOpen()){UI->GetHUD()->SetAudioSettingsOpen(false);return true;}CancelUnitDrag(); ClearSelection(); return true; }
     if (Params.Key != EKeys::LeftMouseButton) return Super::InputKey(Params);
     if (Params.Event == IE_Released && IsUnitDragActive())
     {

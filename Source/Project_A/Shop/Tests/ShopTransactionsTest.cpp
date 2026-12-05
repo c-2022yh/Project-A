@@ -48,9 +48,11 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     AItemManager* Items = nullptr;
     UTestPlacement* Board = nullptr;
     AShopTransactionManager* Transactions = nullptr;
+    TMap<EBattleAudioEvent,int32> AudioCounts;
     const auto StartMatch = [&](int32 StartingGold)
     {
         Mode->Match = {};
+        AudioCounts.Reset();
         Shop = World->SpawnActor<AShopManager>();
         Roster = World->SpawnActor<ARosterManager>();
         Items = World->SpawnActor<AItemManager>();
@@ -85,6 +87,7 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
         Transactions->Shop = Shop;
         Transactions->Roster = Roster;
         Transactions->Items = Items;
+        Transactions->OnActionAudio.AddLambda([&](EBattleAudioEvent Event){++AudioCounts.FindOrAdd(Event);});
         return Transactions->IsConfigured();
     };
 
@@ -120,6 +123,7 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Rejected purchase keeps gold"), Shop->GetGold(), 20);
     TestEqual(TEXT("Rejected purchase keeps offer"), Shop->GetOffers()[0].UnitId, UnitType);
     TestEqual(TEXT("Rejected purchase keeps roster"), Roster->GetUnits().Num(), 0);
+    TestEqual(TEXT("Failed purchase has no success sound"),AudioCounts.FindRef(EBattleAudioEvent::Purchase),0);
     Board->bReject = false;
 
     Board->OnApply = [&]
@@ -130,6 +134,7 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     };
     if (!TestEqual(TEXT("Buy first copy"), Transactions->RequestBuy(0, Revision), ETransactionResult::Success)) return false;
     Board->OnApply = nullptr;
+    TestEqual(TEXT("Purchase requests one success sound"),AudioCounts.FindRef(EBattleAudioEvent::Purchase),1);
     const FGuid Kept = Roster->GetUnits()[0].Id;
     TestFalse(TEXT("First preparation cannot be repeated"), Prepare(1, 2));
     TestEqual(TEXT("Repeated preparation preserves gold"), Shop->GetGold(), 19);
@@ -175,14 +180,17 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Rejected equip"), Transactions->RequestEquip(Kept, ItemId), ETransactionResult::ChangeRejected);
     TestEqual(TEXT("Rejected equip keeps inventory"), Items->GetInventory().Num(), 1);
     TestEqual(TEXT("Rejected equip keeps loadout"), EquipmentCount(Kept), 0);
+    TestEqual(TEXT("Failed equip has no success sound"),AudioCounts.FindRef(EBattleAudioEvent::Equip),0);
     Board->bReject = false;
     Board->bEquipmentApiAvailable = false;
     TestEqual(TEXT("Missing unit equipment API rejects equip"), Transactions->RequestEquip(Kept, ItemId), ETransactionResult::Unavailable);
     TestEqual(TEXT("Missing API preserves inventory"), Items->GetInventory().Num(), 1);
     Board->bEquipmentApiAvailable = true;
     TestEqual(TEXT("Equip during reward"), Transactions->RequestEquip(Kept, ItemId), ETransactionResult::Success);
+    TestEqual(TEXT("Successful equip requests one sound"),AudioCounts.FindRef(EBattleAudioEvent::Equip),1);
     TestEqual(TEXT("Take one reward"), Transactions->RequestReward(RewardSlot, RewardRevision), ETransactionResult::Success);
     TestEqual(TEXT("No duplicate reward"), Transactions->RequestReward(RewardSlot, RewardRevision), ETransactionResult::InvalidSelection);
+    TestEqual(TEXT("Reward success sound is not duplicated"),AudioCounts.FindRef(EBattleAudioEvent::Reward),1);
 
     Board->bReject = true;
     TestFalse(TEXT("Rejected merge does not enter preparation"), Prepare(2, 3));
@@ -205,6 +213,7 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("UI quote uses authoritative refund"), SellQuote, 3);
     TestEqual(TEXT("Rejected sale"), Transactions->RequestSell(Kept), ETransactionResult::ChangeRejected);
     TestEqual(TEXT("Rejected sale keeps gold"), Shop->GetGold(), GoldBeforeSale);
+    TestEqual(TEXT("Failed sale has no success sound"),AudioCounts.FindRef(EBattleAudioEvent::Sale),0);
     TestEqual(TEXT("Rejected sale returns no equipment"), Items->GetInventory().Num(), 0);
     TestTrue(TEXT("Rejected sale keeps tile"), Roster->FindOccupant(Front) == Kept);
     Board->bReject = false;
@@ -216,11 +225,13 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("One item is still on the unit"), EquipmentCount(Kept), 1);
     TestEqual(TEXT("One item is back in inventory"), Items->GetInventory().Num(), 1);
     TestEqual(TEXT("Successful board sale"), Transactions->RequestSell(Kept), ETransactionResult::Success);
+    TestEqual(TEXT("Successful sale requests one sound"),AudioCounts.FindRef(EBattleAudioEvent::Sale),1);
     TestFalse(TEXT("Sold unit can no longer be quoted"), Transactions->GetSellQuote(Kept, SellQuote));
     TestEqual(TEXT("Board sale returns equipment"), Items->GetInventory().Num(), 2);
     TestEqual(TEXT("Board sale frees tile"), Roster->FindOccupant(Front), FGuid());
     TestEqual(TEXT("Successful refund once"), Shop->GetGold(), GoldBeforeSale + 3);
     TestEqual(TEXT("Successful reroll"), Transactions->RequestReroll(), ETransactionResult::Success);
+    TestEqual(TEXT("Successful reroll requests one sound"),AudioCounts.FindRef(EBattleAudioEvent::Reroll),1);
     TestEqual(TEXT("Reroll costs exactly two"), Shop->GetGold(), GoldBeforeSale + 1);
     TestEqual(TEXT("Old shop display rejected"), Transactions->RequestBuy(0, Revision), ETransactionResult::InvalidSelection);
     if (!TestTrue(TEXT("Fresh zero-gold match"), StartMatch(0))) return false;

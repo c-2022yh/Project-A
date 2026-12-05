@@ -1,6 +1,7 @@
 #include "AutoBattleGameMode.h"
 #include "AutoBattlePlayerController.h"
 #include "AutoBattleHUD.h"
+#include "Audio/BattleAudioSubsystem.h"
 #include "BoardManager.h"
 #include "BoardTile.h"
 #include "Components/StaticMeshComponent.h"
@@ -49,6 +50,7 @@ void AAutoBattleGameMode::ChangePhase(EGamePhase Phase)
 }
 void AAutoBattleGameMode::ClearEncounter()
 {
+    RewardPreviewRound = 0;
     GetWorldTimerManager().ClearTimer(RoundClearTimer);
     if (bShowingRoundClear)
     {
@@ -278,6 +280,8 @@ void AAutoBattleGameMode::ReportBattleResult(EGamePhase Result)
     if (CurrentPhase != EGamePhase::Combat || bBattleResultPending) return;
     bBattleResultPending = true;
     PendingBattleResult = Result;
+    if(!bEnableMainMapRoundTest)
+        if(auto* Audio=UBattleAudioSubsystem::Find(this))Audio->PlayEvent(Result==EGamePhase::GameOver?EBattleAudioEvent::Defeat:EBattleAudioEvent::Victory);
     // BP에 결과를 알리기 전에 공격을 멈춘다. 결과 화면이 늦게 표시되어도 전투가 계속되지 않게 한다.
     for (ABattleUnitBase* Unit : BattleUnits) if (IsValid(Unit)) Unit->StopCombat();
     if (bEnableMainMapRoundTest && bManagedBridgeReady)
@@ -606,12 +610,13 @@ void AAutoBattleGameMode::ManagedPreparationRequested(int32 Round, FGuid Request
     if (Valid && (bUseRoundEnemyFormations || !RoundsTable.IsNull()))
     {
         FString Error;
-        Valid = PrepareManagedEnemies(Round, Error);
+        // 보상 선택 때 미리 준비한 적은 그대로 유지한다.
+        Valid = RewardPreviewRound == Round || PrepareManagedEnemies(Round, Error);
         if (!Valid) ManagedError(FString::Printf(TEXT("Round %d enemy formation: %s"), Round, *Error));
     }
     if (Valid)
     {
-        CurrentRound = Round; ElapsedCombatTime = 0; RemainingPreparationTime = 0;
+        CurrentRound = Round; RewardPreviewRound = 0; ElapsedCombatTime = 0; RemainingPreparationTime = 0;
         bBattleResultPending = false; bPreparationActive = true; bPreparationExpiryReported = false; bEncounterReady = true;
         ChangePhase(EGamePhase::Preparation); LastManagedDeployedCount = -1; RefreshManagedInteraction(true);
         Valid = IsValid(MainMapShop) && MainMapShop->EnterPreparation();
@@ -645,6 +650,11 @@ void AAutoBattleGameMode::ManagedResolutionRequested(FGuid Encounter, bool Timed
         || !bBattleResultPending || bShowingRoundClear || bManagedDefeated) return;
     // 패배와 시간 초과는 보상 진행을 중단하고 같은 길이의 결과 연출을 보여준다.
     bManagedDefeated = TimedOut || ManagedLastOutcome != TEXT("Victory");
+    if(LastAudioResultEncounter!=Encounter)
+    {
+        LastAudioResultEncounter=Encounter;
+        if(auto* Audio=UBattleAudioSubsystem::Find(this))Audio->PlayEvent(bManagedDefeated?EBattleAudioEvent::Defeat:EBattleAudioEvent::Victory);
+    }
     if (RoundClearDisplaySeconds <= 0.f)
     {
         FinishManagedCombatResolution(Encounter, TimedOut);
@@ -707,9 +717,9 @@ void AAutoBattleGameMode::ManagedFinalPolicyRequested(FGuid Encounter)
 {
     if (!bManagedBridgeReady || Encounter != ManagedEncounterId || CurrentRound != 5) return;
     if(!RestoreManagedUnits()){ManagedError(TEXT("Final participant reset failed; progression blocked"));return;}
-    // 최종 보상을 수령한 뒤 라운드 매니저가 Finished로 넘어간다.
+    // 마지막 전투의 승리 연출 후 보상 선택 없이 최종 결과로 넘어간다.
     CallManaged(TEXT("ResolveFinalRoundPolicy"), [Encounter](UFunction* F, uint8* P) {
-        ManagedRoundBridge::Guid(F, P, TEXT("CompletedEncounterId"), Encounter); ManagedRoundBridge::Bool(F, P, TEXT("bGrantFinalReward"), true);
+        ManagedRoundBridge::Guid(F, P, TEXT("CompletedEncounterId"), Encounter); ManagedRoundBridge::Bool(F, P, TEXT("bGrantFinalReward"), false);
     });
 }
 void AAutoBattleGameMode::ManagedRewardReceived()
@@ -772,7 +782,8 @@ void AAutoBattleGameMode::RefreshRoundDisplay()
     if (!bEnableMainMapRoundTest || !IsValid(ManagedRoundManager) || IsRunningCommandlet()) return;
     const auto RoundProperty = FindFProperty<FIntProperty>(ManagedRoundManager->GetClass(), TEXT("CurrentRoundNumber"));
     const int32 Phase = GetManagedRoundPhase();
-    const int32 Round = RoundProperty ? RoundProperty->GetPropertyValue_InContainer(ManagedRoundManager) : 0;
+    const int32 Round = RewardPreviewRound > 0 ? RewardPreviewRound
+        : RoundProperty ? RoundProperty->GetPropertyValue_InContainer(ManagedRoundManager) : 0;
     if (Round < 1 || Round > 5 || Phase < 1 || Phase > 5) return;
     UGameViewportClient* Viewport = GetWorld() ? GetWorld()->GetGameViewport() : nullptr;
     if (!Viewport) return;
