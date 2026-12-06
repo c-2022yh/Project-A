@@ -199,7 +199,7 @@ Economy의 One Star / Two Star Refund Rate는 이 기본 판매가에 곱할 추
 
 - `hongmin_`의 공통 UI/타이틀, DPI 비율 조절, 메뉴 및 대기석 합성 변경을 병합했다.
 - 기존 맵은 현재 Battle HUD를 유지한다. `/Game/UITestMap/MainMap_Intergration1`에서는 팀원의 `ProjectBattleScreen`을 사용하며, 두 HUD가 함께 생성되지 않도록 분기한다.
-- 타이틀 확인 맵은 `/Game/UITestMap/TitleMap`이며 시작 버튼은 위 UI 테스트 전투 맵으로 이동한다. 일시정지/결과 메뉴와 전투 시작 자동 배치는 새 전투 화면 경로에 연결되어 있다.
+- 기본 시작 맵은 `/Game/Main/TitleMap`이며 게임 시작 버튼은 `/Game/Main/MainMap_Intergration`을 연다. UI 테스트 전투 맵은 콘텐츠 브라우저에서 직접 열 수 있으며, 일시정지·결과 메뉴와 전투 시작 자동 배치를 확인하는 데 사용한다.
 - 전투 중 대기석 유닛끼리 즉시 합성하는 규칙은 공통 거래 처리에 적용된다. 기존 합성 재료 연출용 위치 저장도 유지한다.
 - 프로젝트 공통 DPI 설정이 변경되므로 기존 메인맵 UI와 다른 해상도에서의 최종 배치는 Play에서 확인한다.
 - UE 5.7 Development Editor 빌드/링크 성공. `ProjectA.UI + ProjectA.Shop + ProjectA.Integration` 7개 검사 모두 성공(검사별 경고/실패 0). 기존 HUD 렌더 이미지도 확인했다. 결과는 `Saved/Automation/TeamUIMerge/index.json`, 빌드/검사 로그는 `Saved/TeamUIMerge`에 보관한다. 엔진 초기화 중 `Condition failed` 로그는 이전 11월 30일 검사 로그에서도 확인되며 이번 7개 검사 결과와는 구분한다. 팀원 타이틀/전투 테스트 맵의 직접 Play 및 메뉴/자동 배치 동작 확인은 남아 있다.
