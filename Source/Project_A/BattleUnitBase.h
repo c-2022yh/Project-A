@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "UnitTypes.h"
+#include "Skills/UnitSkillProgress.h"
+#include "Presentation/SkillPresentationTypes.h"
 #include "BattleUnitBase.generated.h"
 
 class ABoardTile;
@@ -15,14 +17,21 @@ class ABattleUnitBase;
 class UMaterialInstanceDynamic;
 class UWidgetComponent;
 class UUnitStatusWidget;
+class UUnitSkillBase;
+class AMergeMaterialVisual;
+class UNiagaraComponent;
+class USkillPresentationComponent;
+class UBillboardComponent;
+enum class ESkillVisualState : uint8;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBattleUnitEvent, ABattleUnitBase*, Unit);
+DECLARE_DELEGATE_RetVal(TArray<FName>, FUnitEquipmentQuery);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FBattleUnitActionEvent, ABattleUnitBase*, Unit, int32, ActionId);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FBattleUnitDamageEvent, ABattleUnitBase*, Unit, const FUnitDamageRequest&, Request, const FUnitDamageResult&, Result);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FBattleUnitHealEvent, ABattleUnitBase*, Unit, ABattleUnitBase*, Healer, float, Amount);
 
 /* 에디터 연결 순서
- * 1. DT_Units(UnitDefinition)에 외형/기본 능력치/Skills를 입력하고 InitializeUnit으로 생성한다.
+ * 1. DT_Units(UnitDefinition)에 외형/기본 능력치/SkillClasses를 입력하고 InitializeUnit으로 생성한다.
  * 2. 전투 관리자는 SetCombatRoster로 양 팀 명단을 전달한 뒤 StartCombat을 호출한다.
  * 3. 공격 Notify는 시작 이벤트에서 받은 ActionId로 CommitAttackHit/FinishAction을 호출한다.
  *    오래된 Notify를 현재 ID로 바꿔 호출하지 않는다. 몽타주가 없으면 타이머 방식을 선택한다.
@@ -50,14 +59,23 @@ protected:
 public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<USceneComponent> SceneRoot;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<USceneComponent> VisualRoot;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<USkillPresentationComponent> SkillPresentation;
+    // 공통 BP에서 Niagara Asset을 한 번 지정한다. 액티브 시전 시작에만 짧게 재생한다.
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UNiagaraComponent> SkillCastEffect;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<USkeletalMeshComponent> Body;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UStaticMeshComponent> MainHand;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UStaticMeshComponent> OffHand;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UCapsuleComponent> SelectionCollision;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UWidgetComponent> StatusWidget;
+    // 공통 BP에서 위치/크기와 Sprite, Niagara Asset을 지정한다. 상태의 수명은 C++가 관리한다.
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<USceneComponent> StatusVisualRoot;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UBillboardComponent> ArmorBreakIcon;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UBillboardComponent> MagicResistBreakIcon;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UNiagaraComponent> StunEffect;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Status Widget") bool bShowStatusWidget = true;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Status Widget") TSoftClassPtr<UUnitStatusWidget> StatusWidgetClass;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Status Widget") float StatusWidgetHeightOffset = 18.f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Status Widget", meta=(ClampMin="8",ClampMax="64",ToolTip="머리 위 장착 아이템 아이콘 크기. 기본 36. 실제 화면 픽셀은 HUD 배율에 따라 달라진다.")) float StatusItemIconSize = 36.f;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Unit|Board") TObjectPtr<ABoardManager> BoardManager = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Setup") FDataTableRowHandle UnitData;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, BlueprintSetter=SetTeamType, Category="Unit|Setup") EBattleTeam TeamType = EBattleTeam::Player;
@@ -94,6 +112,10 @@ public:
     UPROPERTY(BlueprintAssignable, Category="Unit|Events") FBattleUnitEvent OnManaChanged;
     UPROPERTY(BlueprintAssignable, Category="Unit|Events") FBattleUnitEvent OnShieldChanged;
     UPROPERTY(BlueprintAssignable, Category="Unit|Events") FBattleUnitEvent OnStatsChanged;
+    UPROPERTY(BlueprintAssignable, Category="Unit|Events") FBattleUnitEvent OnEquipmentChanged;
+    FUnitEquipmentQuery EquipmentQuery;
+    UFUNCTION(BlueprintPure, Category="Unit|Equipment")
+    TArray<FName> GetEquippedItems() const { return EquipmentQuery.IsBound() ? EquipmentQuery.Execute() : TArray<FName>(); }
     UPROPERTY(BlueprintAssignable, Category="Unit|Events") FBattleUnitEvent OnVisualsApplied;
     UPROPERTY(BlueprintAssignable, Category="Unit|Events") FBattleUnitEvent OnStateChanged;
     UPROPERTY(BlueprintAssignable, Category="Unit|Events") FBattleUnitEvent OnUnitDied;
@@ -103,13 +125,28 @@ public:
     UPROPERTY(BlueprintAssignable, Category="Unit|Events") FBattleUnitHealEvent OnHealed;
 
     UFUNCTION(BlueprintCallable, Category="Unit|Setup") bool InitializeUnit(FDataTableRowHandle Data, EBattleTeam Team, int32 Stars, FString& Error);
+    UFUNCTION(BlueprintPure, Category="Unit|Setup") FText GetDisplayName() const;
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Unit|Setup") bool RefreshUnitFromData();
     UFUNCTION(BlueprintCallable, Category="Unit|Setup") void ApplyVisuals();
     UFUNCTION(BlueprintCallable, Category="Unit|Visual") void RefreshStatusWidget();
     // 초기화와 배치가 끝난 뒤 호출한다. 재생 실패/미설정은 0, 성공은 재생 시간을 반환한다.
     UFUNCTION(BlueprintCallable, Category="Unit|Visual") float PlaySpawnAnimation();
+    // StopCombat 뒤에 호출한다. 재생에 성공하면 몽타주 길이를 반환한다.
+    UFUNCTION(BlueprintCallable, Category="Unit|Visual") float PlayVictoryAnimation(float DurationSeconds = 0.f);
+    UFUNCTION(BlueprintPure, Category="Unit|Visual") bool IsVictoryAnimationActive() const { return VictoryPresentationRemaining > 0.f; }
+    UFUNCTION(BlueprintPure, Category="Unit|State") bool HasArmorBreak() const;
+    UFUNCTION(BlueprintPure, Category="Unit|State") bool HasMagicResistBreak() const;
     UFUNCTION(BlueprintCallable, Category="Unit|Stats") void RecalculateStats();
     UFUNCTION(BlueprintCallable, Category="Unit|Stats") bool SetStarLevel(int32 Stars);
+    // 합성 거래가 확정된 뒤 결과 유닛에서 한 번 호출한다. 위치는 제거된 재료의 월드 좌표다.
+    // 구매/보상으로 즉시 소비된 세 번째 유닛은 Actor가 없으므로 위치 대신 개수로 전달한다.
+    // BP에서는 이펙트/사운드/별 표시만 처리하고 실제 합성이나 유닛 이동을 다시 실행하지 않는다.
+    UFUNCTION(BlueprintImplementableEvent, Category="Unit|Presentation", meta=(DisplayName="Unit Merged"))
+    void ReceiveMerged(const TArray<FVector>& MaterialLocations, int32 UnspawnedMaterialCount);
+    // 사라지는 1성의 외형 전용 Actor. 기본 클래스로 바로 동작하며 BP 자식으로 모션/페이드 조절 가능.
+    // None으로 지정하면 재료 사망/페이드 연출만 생략한다. 실제 합성과 결과 유닛 BP 이벤트는 유지한다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Unit|Presentation")
+    TSubclassOf<AMergeMaterialVisual> MergeMaterialVisualClass;
     UFUNCTION(BlueprintSetter) void SetTeamType(EBattleTeam Team);
     // 아이템/강화 소유권은 외부가 관리한다. 같은 SourceId는 교체하고 서로 다른 값은 함께 적용한다.
     UFUNCTION(BlueprintCallable, Category="Unit|Stats") bool ApplyUpgrade(FName SourceId, const FUnitStatModifier& Modifier);
@@ -128,9 +165,16 @@ public:
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") void StartCombat();
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") void StopCombat();
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool ResetForRound();
+    UFUNCTION(BlueprintCallable, Category="Unit|Skills") bool PrepareSkillsForRound();
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") void SetOvertimeBonuses(float AttackSpeedBonus, float DamageBonus);
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool TryBasicAttack();
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool CommitAttackHit(int32 ActionId);
+    bool ShouldSuppressBasicAttackSwingSound() const { return bOverrideAttackSwingSound; }
+    UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool CommitFollowupAttackHit(int32 ActionId);
+    UFUNCTION(BlueprintPure, Category="Unit|Combat") bool IsCombatStealthed() const;
+    void BeginCastStealth(int32 ActionId);
+    bool BeginSkillVanish(int32 ActionId);
+    void EndSkillVanish(int32 ActionId = 0);
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool TryCastSkill();
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool CommitSkillEffect(int32 ActionId);
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") bool FinishAction(int32 ActionId);
@@ -140,6 +184,28 @@ public:
     UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool AddShield(FName EffectId, float Amount, float Duration);
     UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool AddModifier(FName EffectId, const FUnitStatModifier& Modifier, float Duration);
     UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool RemoveEffect(FName EffectId);
+    UFUNCTION(BlueprintPure, Category="Unit|Effects") float GetPeriodicDamageRemaining(FName EffectId) const;
+    bool ApplyPeriodicMagicDamage(FName EffectId, ABattleUnitBase* Source, int32 ActionId, float DamagePerTick,
+        float SecondsPerTick, int32 TickCount, float MagicResistanceReduction, UUnitSkillBase* PresentationSkill = nullptr);
+    bool ApplyPeriodicHealing(FName EffectId, ABattleUnitBase* Source, float HealingPerTick, int32 TickCount,
+        float AttackDamageBonus, float AbilityPowerBonus, UUnitSkillBase* PresentationSkill = nullptr);
+    float GetAbilityPowerWithoutPeriodicEffect(FName EffectId) const;
+    bool QueueTileImpact(UUnitSkillBase* Skill, const TArray<ABoardTile*>& Tiles, float Delay, int32 ActionId,
+        const TArray<float>& DamageScales = {}, ABoardTile* PresentationCenter = nullptr);
+    bool HasSkillPresentationState(FName EffectId, ESkillVisualState Kind, const UUnitSkillBase* SourceSkill) const;
+    bool HoldSkillActionFor(const UUnitSkillBase* Skill, int32 ActionId, float Seconds);
+    const TArray<TObjectPtr<ABattleUnitBase>>& GetCombatRoster() const { return CombatRoster; }
+    bool IsEnemyTarget(const ABattleUnitBase* Target) const;
+    bool IsEnemyAttackTarget(const ABattleUnitBase* Target) const;
+    UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool EmpowerNextAttack(FName EffectId, float Multiplier, float FlatDamage, float Duration);
+    // 스킬 출처가 있는 강화는 실제 명중까지 유지한다. 회복 등 결과 처리는 출처 스킬에 알린다.
+    UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool ArmNextBasicAttack(UUnitSkillBase* SourceSkill, float TotalAttackDamageRatio);
+    UFUNCTION(BlueprintPure, Category="Unit|Effects") bool HasArmedBasicAttack(const UUnitSkillBase* SourceSkill) const;
+    UFUNCTION(BlueprintPure, Category="Unit|Skills") TArray<UUnitSkillBase*> GetEquippedSkills() const;
+    UFUNCTION(BlueprintPure, Category="Unit|Skills") TArray<float> GetSkillDisplayValues(const UUnitSkillBase* Skill) const;
+    UFUNCTION(BlueprintCallable, Category="Unit|Skills") bool CaptureSkillProgress(TArray<FUnitSkillProgress>& States) const;
+    UFUNCTION(BlueprintPure, Category="Unit|Skills") bool CanRestoreSkillProgress(const TArray<FUnitSkillProgress>& States) const;
+    UFUNCTION(BlueprintCallable, Category="Unit|Skills") bool RestoreSkillProgress(const TArray<FUnitSkillProgress>& States);
     UFUNCTION(BlueprintPure, Category="Unit|Visual") float GetSelectionRadius() const;
     UFUNCTION(BlueprintPure, Category="Unit|Visual") float GetHealthBarHeight() const;
 
@@ -151,7 +217,41 @@ public:
     UFUNCTION(BlueprintImplementableEvent, Category="Unit|Visual") void ProjectileUpdated(const FUnitProjectileView& Projectile);
     UFUNCTION(BlueprintImplementableEvent, Category="Unit|Visual") void ProjectileRemoved(int32 ProjectileId, bool bHit);
 private:
-    struct FSkillRuntime { int32 Count = 0; float Cooldown = 0.f; };
+    friend class UUnitSkillBase;
+    struct FPeriodicEffect
+    {
+        TWeakObjectPtr<UUnitSkillBase> PresentationSkill;
+        TWeakObjectPtr<ABattleUnitBase> Source;
+        int32 SourceGeneration = 0;
+        int32 ActionId = 0;
+        uint32 Revision = 0;
+        float AmountPerTick = 0.f;
+        float OffenseMultiplier = 1.f;
+        float MagicResistanceReduction = 0.f;
+        float AttackDamageBonus = 0.f;
+        float AbilityPowerBonus = 0.f;
+        bool bHealing = false;
+        double Interval = 0.0;
+        double TimeUntilTick = 0.0;
+        double RemainingSeconds = 0.0;
+    };
+    TMap<FName, FPeriodicEffect> PeriodicEffects;
+    uint32 PeriodicEffectRevision = 0;
+    float AbilityPowerBeforePeriodicBonuses = 0.f;
+    float PeriodicAbilityPowerBonus = 0.f;
+    struct FPendingTileImpact
+    {
+        TArray<TWeakObjectPtr<UNiagaraComponent>> PreviewSystems;
+        FVector PresentationPosition = FVector::ZeroVector;
+        TArray<TWeakObjectPtr<ABoardTile>> Tiles;
+        TArray<float> DamageScales;
+        TWeakObjectPtr<UUnitSkillBase> Skill;
+        FUnitSkillDefinition Config;
+        FUnitDamageRequest Context;
+        TArray<float> Values;
+        float Remaining = 0.f;
+    };
+    TArray<FPendingTileImpact> PendingTileImpacts;
     struct FPendingProjectile
     {
         int32 Id = 0;
@@ -163,14 +263,27 @@ private:
         float Lifetime = 0.f;
         bool bBasic = false;
         FUnitProjectileVisualDefinition Visual;
+        FSkillPresentationCue BasicImpact;
         FUnitDamageRequest Damage;
         FUnitSkillDefinition Skill;
+        TWeakObjectPtr<UUnitSkillBase> SkillInstance;
         TArray<float> EffectValues;
     };
-    struct FAttackEnhancement { FName Id; float Multiplier = 1.f; float Flat = 0.f; float Remaining = 0.f; };
+    struct FAttackEnhancement
+    {
+        FName Id;
+        float Multiplier = 1.f;
+        float Flat = 0.f;
+        float Remaining = 0.f;
+        bool bConsumeOnHit = false;
+        float TotalAttackDamageRatio = 0.f;
+        int32 PendingActionId = 0;
+        TWeakObjectPtr<UUnitSkillBase> SourceSkill;
+    };
     FUnitProjectileView MakeProjectileView(const FPendingProjectile& Projectile) const;
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FUnitProjectileViewTest;
+    friend class FSniperPrecisionPresentationTest;
 #endif
     UPROPERTY(Transient) TArray<TObjectPtr<ABattleUnitBase>> CombatRoster;
     UPROPERTY(Transient) TObjectPtr<ABoardTile> PreparationTile = nullptr;
@@ -180,16 +293,43 @@ private:
     float DeathVisualElapsed = 0.f;
     float DeathAnimationSeconds = 0.f;
     bool bDeathVisualActive = false;
-    TArray<FSkillRuntime> SkillRuntime;
+    // UPROPERTY가 스킬 객체를 보존한다. 발사된 탄은 사망 후에도 이 객체를 사용한다.
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Unit|Skills", meta=(AllowPrivateAccess="true"))
+    TArray<TObjectPtr<UUnitSkillBase>> SkillInstances;
     TArray<FPendingProjectile> Projectiles;
     TArray<FAttackEnhancement> AttackEnhancements;
     TSet<FGuid> AppliedDamage;
+    // 피해받은 유닛이 전투별 기여자를 관리한다. 성장 수치/진화 조건은 스킬에만 둔다.
+    // 값은 기여자의 전투 세대이며 라운드를 떠났다가 재참가한 같은 Actor를 구분한다.
+    TMap<TWeakObjectPtr<ABattleUnitBase>, int32> DamageContributors;
     TSet<int32> UnreachableTargets;
     TMap<FName, float> GrowthThisCombat;
     TWeakObjectPtr<ABattleUnitBase> ActionTarget;
+    UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveStunMontage = nullptr;
+    UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveVictoryMontage = nullptr;
+    float VictoryPresentationRemaining = 0.f;
+    bool bStunEffectRequested = false;
     EUnitPlacement PreparationPlacement = EUnitPlacement::Unplaced;
     FUnitDamageRequest TriggerContext;
     FUnitDamageRequest ActiveAttackDamage;
+    FUnitDamageRequest FollowupAttackDamage;
+    float ActiveAttackDamageStat = 0.f;
+    float ActiveAttackCriticalMultiplier = 1.f;
+    bool bOverrideAttackSwingSound = false;
+    float FollowupAttackTimeRatio = 0.f;
+    int32 StealthActionId = 0;
+    int32 VanishActionId = 0;
+    struct FVanishedPart
+    {
+        TWeakObjectPtr<USceneComponent> Component;
+        bool bWasHidden = false;
+    };
+    TArray<FVanishedPart> VanishedParts;
+    bool bHasFollowupAttack = false;
+    bool bFollowupAttackCommitted = false;
+    bool bFollowupUsesNotify = false;
+    bool bMeleeHitReported = false;
+    bool bMeleePrimaryResolving = false;
     int32 ActionSequence = 0;
     int32 CombatGeneration = 0;
     int32 ActiveSkillIndex = INDEX_NONE;
@@ -197,12 +337,25 @@ private:
     float AttackCooldown = 0.f;
     float ActionElapsed = 0.f;
     float ActionDuration = 0.f;
+    float SkillActionHoldUntil = 0.f;
+    // 시전 시작 때 복사한다. 후딜 중 BP 기본값 변경이나 조기 FinishAction으로 단축하지 않는다.
+    bool bSeparateSkillTiming = false;
+    float SkillRecoverySeconds = 0.f;
+    float SkillRecoveryEndTime = 0.f;
+    bool bSeparateSkillMontages = false;
+    bool bSkillCastingStarted = false;
+    bool bSkillReleaseStarted = false;
+    float SkillCastingStartTime = 0.f;
+    UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveSkillCastingMontage;
+    UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveSkillReleaseMontage;
     float RetargetTimer = 0.f;
     float BlockedSeconds = 0.f;
     float PreCastMana = 0.f;
     float DamageIncrease = 0.f;
     float DamageRemainingRatio = 1.f;
     float AttackSlow = 0.f;
+    float AttackSpeedBonusBeforeSkills = 0.f;
+    float CombatManaGainBonus = 0.f;
     float OvertimeAttackSpeed = 0.f;
     float OvertimeDamageMultiplier = 1.f;
     bool bActionCommitted = false;
@@ -215,29 +368,41 @@ private:
     FVector MoveStart = FVector::ZeroVector;
 
     void ClearVisuals();
+    bool RefreshAttackSpeed();
     void ApplyWeapon(UStaticMeshComponent* Component, const FUnitWeaponVisual& Visual);
     void ChangeAction(EUnitActionState State);
     void CancelAction(bool bRefundMana = false);
     void ReleaseMove(bool bCompleted);
     void Die();
+    void NotifyKillParticipants();
     void CreateDeathFadeMaterials();
     void SetDeathOpacity(float Opacity);
     void ResetDeathVisual();
     void TickDeathVisual(float Delta);
+    void RefreshStatusPresentation();
+    void TickStatusPresentation(float Delta);
+    void StopVictoryPresentation();
     void RefreshShieldTotal();
     void TickEffects(float Delta);
+    void TickPeriodicEffects(float Delta);
+    void TickTileImpacts(float Delta);
     void TickProjectiles(float Delta);
     void TickAction(float Delta);
-    void Think(float Delta);
+    void BeginSkillCastingMontage(int32 ActionId);
+    void BeginSkillReleaseMontage(int32 ActionId);
+    void Think();
     void FindTarget();
-    bool IsEnemyTarget(const ABattleUnitBase* Target) const;
     bool IsInRange(const ABattleUnitBase* Target, int32 Range) const;
     ABattleUnitBase* SelectSkillTarget(const FUnitSkillDefinition& Skill) const;
     FUnitDamageRequest MakeDamage(float Raw, EUnitDamageType Type, EUnitDamageSource Source, FName SkillId, int32 ActionId, bool bRollCritical) const;
-    void ReportBasicHit(ABattleUnitBase* Target, const FUnitDamageRequest& Request, const FUnitDamageResult& Result);
-    void DispatchTrigger(EUnitTrigger Trigger, const FUnitDamageRequest& Context);
+    void ReportBasicHit(ABattleUnitBase* Target, const FUnitDamageRequest& Request, const FUnitDamageResult& Result,
+        const FSkillPresentationCue* Impact = nullptr);
+    void ResolveArmedBasicAttack(const FUnitDamageRequest& Request, const FUnitDamageResult& Result);
+    void ReleaseArmedBasicAttack(int32 ActionId);
+    void DispatchTrigger(EUnitTrigger Trigger, const FUnitDamageRequest& Context, const FUnitDamageResult& Result = FUnitDamageResult());
     void ExecuteSkill(const FUnitSkillDefinition& Skill, ABattleUnitBase* Target, int32 ActionId);
-    void ApplySkillEffects(const FUnitSkillDefinition& Skill, ABattleUnitBase* Target, const TArray<float>& Values, const FUnitDamageRequest& Context);
+    void ExecuteSkillPayload(UUnitSkillBase* Instance, ABattleUnitBase* Target, int32 ActionId);
     TArray<float> CalculateEffectValues(const FUnitSkillDefinition& Skill) const;
-    void LaunchProjectile(FPendingProjectile Projectile);
+    bool LaunchProjectile(FPendingProjectile Projectile);
+    FVector GetBasicProjectileLaunchLocation(const FVector& BodyFallback);
 };

@@ -1,10 +1,79 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Engine/DataTable.h"
 #include "GameFramework/GameModeBase.h"
 #include "BattleUnitBase.h"
+#include "Shop/ShopMatchProgress.h"
 #include "AutoBattleGameMode.generated.h"
 
+class SWidget;
+class STextBlock;
+class UGameViewportClient;
+class UDataTable;
 class ABoardManager;
+class ABoardTile;
+class AShopTransactionManager;
+class UMainMapShopPlacement;
+class UUserWidget;
+enum class ESlateVisibility : uint8;
+
+USTRUCT(BlueprintType)
+struct PROJECT_A_API FRoundEnemySpawn
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) FName UnitRow;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(ClampMin="1", ClampMax="2")) int32 Stars = 1;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(ClampMin="0")) int32 Row = 0;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(ClampMin="0")) int32 Column = 0;
+};
+
+USTRUCT(BlueprintType)
+struct PROJECT_A_API FRoundEnemyFormation : public FTableRowBase
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) TArray<FRoundEnemySpawn> Enemies;
+};
+
+USTRUCT(BlueprintType)
+struct PROJECT_A_API FRoundClearReward : public FTableRowBase
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(ClampMin="0"))
+    int32 ClearGold = 0;
+};
+
+USTRUCT(BlueprintType)
+struct PROJECT_A_API FAutoBattleRoundDefinition : public FTableRowBase
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(ClampMin="1")) int32 MaxDeployedUnits = 2;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(ClampMin="0.1")) float CombatDurationSeconds = 60.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) TArray<FRoundEnemySpawn> Enemies;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(ClampMin="0")) int32 ClearGold = 0;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) TArray<FRewardOffer> RewardPool;
+    // ì¸ë±ìŠ¤ 0~4 = 1~5ì½”ìŠ¤íŠ¸ ìƒëŒ€ ê°€ì¤‘ì¹˜. ë¹ˆ ë°°ì—´ì€ ê¸°ì¡´ ShopOdds ì„¤ì •ì„ ì‚¬ìš©í•œë‹¤.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(ToolTip="1~5ì½”ìŠ¤íŠ¸ ìˆœì„œë¡œ 5ê°œ ì…ë ¥. ì˜ˆ: 70,25,5,0,0. 0ì€ ë“±ì¥ ì œì™¸. ë¹ˆ ë°°ì—´ì€ ê¸°ì¡´ í™•ë¥  ìœ ì§€."))
+    TArray<float> ShopCostWeights;
+};
+
+/** Per-encounter record owned by BP_RoundManager, never a second live roster. */
+USTRUCT(BlueprintType)
+struct FIntegrationRoundParticipant
+{
+    GENERATED_BODY()
+    UPROPERTY(BlueprintReadOnly) TObjectPtr<ABattleUnitBase> Unit = nullptr;
+    UPROPERTY(BlueprintReadOnly) TObjectPtr<ABoardTile> Tile = nullptr;
+    UPROPERTY(BlueprintReadOnly) FTransform Transform;
+    UPROPERTY(BlueprintReadOnly) float HP = 0;
+    UPROPERTY(BlueprintReadOnly) float Mana = 0;
+    UPROPERTY(BlueprintReadOnly) EBattleTeam Team = EBattleTeam::Player;
+    UPROPERTY(BlueprintReadOnly) FGuid EncounterId;
+};
+
 UENUM(BlueprintType)
 enum class EGamePhase : uint8
 {
@@ -19,12 +88,12 @@ USTRUCT(BlueprintType)
 struct FUnitSpawnInfo
 {
     GENERATED_BODY()
-    // BPÀÇ Spawn Actor¿¡¼­ »ç¿ëÇÒ Å¬·¡½º. »ı¼ºÇÏ·Á¸é ¹İµå½Ã ÁöÁ¤ÇØ¾ß ÇÑ´Ù.
+    // BPì˜ Spawn Actorì—ì„œ ì‚¬ìš©í•  í´ë˜ìŠ¤. ìƒì„±í•˜ë ¤ë©´ ë°˜ë“œì‹œ ì§€ì •í•´ì•¼ í•œë‹¤.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn")
     TSubclassOf<ABattleUnitBase> UnitClass;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn")
     EBattleTeam Team = EBattleTeam::Player;
-    // ÀûÀº Àû Áø¿µ Å¸ÀÏ¿¡¼­ ½ÃÀÛÇØ¾ß ÇÑ´Ù. ¾Æ±ºÀº ´ë±â ±¸¿ª¿¡¼­ ½ÃÀÛÇÒ ¼ö ÀÖ´Ù.
+    // ì ì€ ì  ì§„ì˜ íƒ€ì¼ì—ì„œ ì‹œì‘í•´ì•¼ í•œë‹¤. ì•„êµ°ì€ ëŒ€ê¸° êµ¬ì—­ì—ì„œ ì‹œì‘í•  ìˆ˜ ìˆë‹¤.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn")
     bool bStartOnBoard = false;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn", meta=(ClampMin="0", EditCondition="bStartOnBoard"))
@@ -35,7 +104,7 @@ struct FUnitSpawnInfo
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FGamePhaseChangedEvent, EGamePhase, Phase);
 
 UCLASS()
-class PROJECT_A_API AAutoBattleGameMode : public AGameModeBase
+class PROJECT_A_API AAutoBattleGameMode : public AGameModeBase, public IShopMatchProgress
 {
     GENERATED_BODY()
 public:
@@ -43,7 +112,53 @@ public:
     virtual void Tick(float DeltaSeconds) override;
 protected:
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 public:
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Round|MainMap Test")
+    bool bEnableMainMapRoundTest = false;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Round|MainMap Test")
+    TObjectPtr<AActor> ManagedRoundManager = nullptr;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Round|MainMap Test")
+    bool bManagedBridgeReady = false;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Round|MainMap Test")
+    bool bManagedTestFinished = false;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Round|MainMap Test")
+    FString ManagedLastOutcome;
+    UFUNCTION(BlueprintCallable, Category="Round|MainMap Test")
+    void SetManagedDragState(bool bUnitDragging, bool bItemDragging);
+    UFUNCTION(BlueprintPure, Category="Round|MainMap Test")
+    int32 GetManagedRoundPhase() const;
+    /** Read-only text currently shown by the independent round display. */
+    UFUNCTION(BlueprintPure, Category="Round|Display")
+    FText GetRoundDisplayText() const;
+    void SetUnifiedBattleHUDActive(bool bActive);
+    UPROPERTY(EditDefaultsOnly, Category="Round|Display", meta=(ClampMin="0"))
+    float RoundClearDisplaySeconds = 4.0f;
+    UPROPERTY(EditDefaultsOnly, Category="Round|Enemy Formation")
+    bool bUseRoundEnemyFormations = false;
+    UPROPERTY(EditDefaultsOnly, Category="Round|Enemy Formation")
+    TSoftObjectPtr<UDataTable> RoundEnemyFormationsTable;
+    UPROPERTY(EditDefaultsOnly, Category="Round|Rewards")
+    TSoftObjectPtr<UDataTable> RoundRewardsTable;
+    // ì§€ì •í•˜ë©´ ì  í¸ì„±, ê³¨ë“œ, ë³´ìƒ í›„ë³´ì™€ ì§„í–‰ ì„¤ì •ì„ ì´ í…Œì´ë¸”ì—ì„œ ì½ëŠ”ë‹¤.
+    UPROPERTY(EditDefaultsOnly, Category="Round")
+    TSoftObjectPtr<UDataTable> RoundsTable;
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Round|Rewards")
+    int32 LastClearGoldAwarded = 0;
+    UPROPERTY(EditDefaultsOnly, Category="Round|Unit Spawn")
+    TSoftClassPtr<ABattleUnitBase> MainMapUnitClass;
+    UPROPERTY(EditDefaultsOnly, Category="Round|Unit Spawn")
+    TSoftObjectPtr<UDataTable> MainMapUnitDefinitions;
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Round|Display")
+    bool bShowingRoundClear = false;
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Round|Display")
+    bool bManagedDefeated = false;
+
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Shop")
+    TObjectPtr<AShopTransactionManager> MainMapShop;
+    UPROPERTY(EditDefaultsOnly, Category="Shop", meta=(ClampMin="0"))
+    int32 MainMapShopStartingGold = 5;
+    virtual FShopMatchState GetShopMatchState_Implementation() const override;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Game")
     EGamePhase CurrentPhase = EGamePhase::Preparation;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Round")
@@ -58,7 +173,7 @@ public:
     float PreparationDuration = 30.0f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Battle Setup", meta=(ClampMin="1"))
     float CombatTimeLimit = 120.0f;
-    // ÀÚµ¿ °è»êÇÑ À¯´Ö ´ë±â À§Ä¡¿¡ Ãß°¡·Î Àû¿ëÇÒ ÀÌµ¿·®ÀÌ´Ù.
+    // ìë™ ê³„ì‚°í•œ ìœ ë‹› ëŒ€ê¸° ìœ„ì¹˜ì— ì¶”ê°€ë¡œ ì ìš©í•  ì´ë™ëŸ‰ì´ë‹¤.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Battle Setup")
     FVector WaitingAreaOffset = FVector::ZeroVector;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Game")
@@ -67,10 +182,10 @@ public:
     float ElapsedCombatTime = 0;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Game")
     bool bEncounterReady = false;
-    // ±×·¡ÇÁ¿¡¼­ ÁØºñ ´Ü°è¸¦ ½ÃÀÛÇÑ µÚ¿¡¸¸ À¯´ÖÀ» ¹èÄ¡ÇÒ ¼ö ÀÖ´Ù.
+    // ê·¸ë˜í”„ì—ì„œ ì¤€ë¹„ ë‹¨ê³„ë¥¼ ì‹œì‘í•œ ë’¤ì—ë§Œ ìœ ë‹›ì„ ë°°ì¹˜í•  ìˆ˜ ìˆë‹¤.
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Game")
     bool bPreparationActive = false;
-    // ÀüÅõ °á°ú°¡ °¨ÁöµÇ¸é ÀüÅõ¸¦ ¸ØÃß°í BP ±×·¡ÇÁÀÇ °á°ú Ã³¸®¸¦ ±â´Ù¸°´Ù.
+    // ì „íˆ¬ ê²°ê³¼ê°€ ê°ì§€ë˜ë©´ ì „íˆ¬ë¥¼ ë©ˆì¶”ê³  BP ê·¸ë˜í”„ì˜ ê²°ê³¼ ì²˜ë¦¬ë¥¼ ê¸°ë‹¤ë¦°ë‹¤.
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Game")
     bool bBattleResultPending = false;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Game")
@@ -83,13 +198,13 @@ public:
     FGamePhaseChangedEvent OnPhaseChanged;
 
 
-    // À¯´Ö »ı¼º ¹İº¹Àº BP¿¡¼­ ±¸¼ºÇÏ°í, ¾Æ·¡ ÇÔ¼öµéÀº µî·Ï°ú ¹èÄ¡ µî °øÅë »óÅÂ¸¦ °ü¸®ÇÑ´Ù.
+    // ìœ ë‹› ìƒì„± ë°˜ë³µì€ BPì—ì„œ êµ¬ì„±í•˜ê³ , ì•„ë˜ í•¨ìˆ˜ë“¤ì€ ë“±ë¡ê³¼ ë°°ì¹˜ ë“± ê³µí†µ ìƒíƒœë¥¼ ê´€ë¦¬í•œë‹¤.
     UFUNCTION(BlueprintCallable, Category="Game|Unit Setup") bool BeginEncounterSetup();
     UFUNCTION(BlueprintCallable, Category="Game|Unit Setup") bool RegisterBattleUnit(ABattleUnitBase* Unit);
     UFUNCTION(BlueprintCallable, Category="Game|Unit Setup")
     bool MoveUnitToWaitingArea(ABattleUnitBase* Unit, int32 WaitingIndex, int32 WaitingCount);
     UFUNCTION(BlueprintCallable, Category="Game|Unit Setup") bool CompleteEncounterSetup();
-    // ÁØºñ ´Ü°è¿¡¼­ µî·ÏµÈ À¯´ÖÀ» Á¤¸®ÇÑ´Ù. ÀÚµ¿ Àç»ı¼ºÀÌ³ª Board Ready ÀÌº¥Æ® È£ÃâÀº ÇÏÁö ¾Ê´Â´Ù.
+    // ì¤€ë¹„ ë‹¨ê³„ì—ì„œ ë“±ë¡ëœ ìœ ë‹›ì„ ì •ë¦¬í•œë‹¤. ìë™ ì¬ìƒì„±ì´ë‚˜ Board Ready ì´ë²¤íŠ¸ í˜¸ì¶œì€ í•˜ì§€ ì•ŠëŠ”ë‹¤.
     UFUNCTION(BlueprintCallable, Category="Game|Unit Setup") void CancelEncounterSetup();
 
     UFUNCTION(BlueprintCallable, Category="Game|Flow") void RequestCombatStart();
@@ -103,10 +218,12 @@ public:
     UFUNCTION(BlueprintCallable, Category="Round") void AdvanceRound();
     UFUNCTION(BlueprintCallable, Category="Game") void RestartBattle();
     UFUNCTION(BlueprintPure, Category="Game") int32 GetDeployedPlayerCount() const;
+    // ë³´ìƒ ì„ íƒ ì¤‘ì—ëŠ” ë‹¤ìŒ ì „íˆ¬ì˜ ë¼ìš´ë“œë¥¼ í‘œì‹œí•œë‹¤. ë³´ìƒ ì§€ê¸‰ ê¸°ì¤€ì€ ì™„ë£Œí•œ ë¼ìš´ë“œë‹¤.
+    UFUNCTION(BlueprintPure, Category="Game") int32 GetDisplayedRound() const { return RewardPreviewRound > 0 ? RewardPreviewRound : CurrentRound; }
     UFUNCTION(BlueprintPure, Category="Game") int32 GetAliveTeamCount(EBattleTeam Team) const;
 protected:
-    // GameMode BP¿¡¼­ ¾Æ·¡ ÀÌº¥Æ®¸¦ ±¸ÇöÇÏ¿© ´Ü°èº° °ÔÀÓ ÁøÇàÀ» ¿¬°áÇÑ´Ù.
-    // C++ ±âº» ÁøÇàÀº ¾ø´Ù. BP¿¡¼­ ÇÊ¿äÇÑ ÀÌº¥Æ®¸¦ ¿¬°áÇØ¾ß ´ÙÀ½ ´Ü°è·Î ÁøÇàÇÑ´Ù.
+    // GameMode BPì—ì„œ ì•„ë˜ ì´ë²¤íŠ¸ë¥¼ êµ¬í˜„í•˜ì—¬ ë‹¨ê³„ë³„ ê²Œì„ ì§„í–‰ì„ ì—°ê²°í•œë‹¤.
+    // C++ ê¸°ë³¸ ì§„í–‰ì€ ì—†ë‹¤. BPì—ì„œ í•„ìš”í•œ ì´ë²¤íŠ¸ë¥¼ ì—°ê²°í•´ì•¼ ë‹¤ìŒ ë‹¨ê³„ë¡œ ì§„í–‰í•œë‹¤.
     UFUNCTION(BlueprintImplementableEvent, Category="Game|Flow", meta=(DisplayName="Board Ready"))
     void ReceiveBoardReady();
 
@@ -122,11 +239,67 @@ protected:
     UFUNCTION(BlueprintImplementableEvent, Category="Game|Flow", meta=(DisplayName="Restart Requested"))
     void ReceiveRestartRequested();
 
-    // ´Ü°è º¯°æ¿¡ ¸ÂÃç À§Á¬ »ı¼º°ú Ç¥½Ã µîÀ» ¿¬°áÇÏ´Â ¼±ÅÃÀû ÀÌº¥Æ®´Ù. ¿©±â¼­ °ÔÀÓ ´Ü°è¸¦ ÀüÈ¯ÇÏÁö ¾Ê´Â´Ù.
+    // ë‹¨ê³„ ë³€ê²½ì— ë§ì¶° ìœ„ì ¯ ìƒì„±ê³¼ í‘œì‹œ ë“±ì„ ì—°ê²°í•˜ëŠ” ì„ íƒì  ì´ë²¤íŠ¸ë‹¤. ì—¬ê¸°ì„œ ê²Œì„ ë‹¨ê³„ë¥¼ ì „í™˜í•˜ì§€ ì•ŠëŠ”ë‹¤.
     UFUNCTION(BlueprintImplementableEvent, Category="Game|Flow", meta=(DisplayName="Game Phase Changed"))
     void ReceiveGamePhaseChanged(EGamePhase Phase);
 
 private:
+    friend class FFinalRoundWithoutRewardTest;
+    friend class FRewardPreviewRoundTest;
+    bool PrepareManagedRewardPreview(int32 CompletedRound);
+    int32 RewardPreviewRound = 0;
+    void RefreshRoundDisplay();
+    void RemoveRoundDisplay();
+    TSharedPtr<SWidget> RoundDisplayRoot;
+    bool bUnifiedBattleHUDActive = false;
+    TWeakObjectPtr<UUserWidget> UnifiedLegacyHUD;
+    TSharedPtr<STextBlock> RoundDisplayLabel;
+    TSharedPtr<SWidget> RoundClearBanner;
+    TSharedPtr<STextBlock> RoundClearLabel;
+    TSharedPtr<SWidget> DefeatRestartButton;
+    TWeakObjectPtr<UGameViewportClient> RoundDisplayViewport;
+    bool InitializeManagedRoundBridge();
+    bool CallManaged(FName FunctionName, TFunctionRef<void(UFunction*, uint8*)> Fill);
+    bool CallManaged(FName FunctionName);
+    bool BindManagedEvent(FName EventName, FName HandlerName);
+    bool CaptureManagedUnits();
+    bool RestoreManagedUnits();
+    bool PrepareManagedEnemies(int32 Round, FString& Error);
+    void RefreshManagedInteraction(bool bForce = false);
+    void ManagedError(const FString& Message);
+    UFUNCTION() void ManagedDeploymentRequested(int32 Limit, int32 LimitRoundNumber, FGuid RequestId);
+    UFUNCTION() void ManagedPreparationRequested(int32 NextRoundNumber, FGuid RequestId);
+    UFUNCTION() void ManagedCombatStartRequested(FGuid EncounterId, int32 RoundNumber);
+    UFUNCTION() void ManagedCombatStopRequested(FGuid EncounterId, bool bTimedOut);
+    UFUNCTION() void ManagedResolutionRequested(FGuid EncounterId, bool bTimedOut);
+    void FinishManagedCombatResolution(FGuid EncounterId, bool bTimedOut);
+    UFUNCTION() void ManagedFinalPolicyRequested(FGuid EncounterId);
+    UFUNCTION() void ManagedPhaseChanged(uint8 Previous, uint8 Current);
+    UFUNCTION() void ManagedAvailabilityChanged(bool bAllowed, FText Message);
+    UFUNCTION() void ManagedConfigurationError(FText Message);
+    UFUNCTION() void ManagedRewardRequested(int32 CompletedRoundNumber, FGuid RewardRequestId);
+    UFUNCTION() void ManagedRewardReceived();
+    UFUNCTION() void ReturnEquipmentFromBench(ABattleUnitBase* Unit);
+    bool InitializeMainMapShop();
+    bool GrantManagedClearGold();
+    const FAutoBattleRoundDefinition* GetUnifiedRound(int32 Round) const;
+    void SetBattleHUDHiddenForResult(bool bHideBattleHUD);
+    UPROPERTY(Transient) TObjectPtr<UMainMapShopPlacement> MainMapShopPlacement;
+    FGuid PendingShopRewardId;
+    TWeakObjectPtr<UUserWidget> HiddenBattleHUD;
+    ESlateVisibility SavedBattleHUDVisibility{};
+    TArray<FIntegrationRoundParticipant>* ParticipantRecords() const;
+    bool ManagedRequestMatches(FName Awaiting, FName IdProperty, FGuid Id) const;
+    bool bManagedParticipantsRestored = true;
+    FGuid ManagedEncounterId;
+    FGuid LastAudioResultEncounter;
+    FTimerHandle RoundClearTimer;
+    bool bManagedStartAuthorized = false;
+    bool bManagedUnitDragging = false;
+    bool bManagedItemDragging = false;
+    int32 LastManagedDeployedCount = -1;
+    bool bLastManagedUnitDragging = false;
+    bool bLastManagedItemDragging = false;
     void InitializeEncounter();
     void ReportBattleResult(EGamePhase Result);
     EGamePhase PendingBattleResult = EGamePhase::GameOver;

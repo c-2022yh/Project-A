@@ -14,7 +14,7 @@
 
 namespace
 {
-FVector GetUnitLocationOnSurface(const ABattleUnitBase* Unit, const FVector& Surface)
+FVector GetUnitLocationOnSurface(const FVector& Surface)
 {
     return Surface + FVector(0.0f, 0.0f, 1.0f);
 }
@@ -517,7 +517,7 @@ bool ABoardManager::TrySynchronizeBenchOccupancy(FString& OutFailureReason)
             ABattleUnitBase* Unit = WaitingUnits[Index];
             ABenchTile* Slot = AssignedSlots[Index];
             if (!IsValid(Unit) || !IsValid(Slot)) { bApplied = false; break; }
-            const FVector Expected = GetUnitLocationOnSurface(Unit, Slot->GetSurfaceLocation());
+            const FVector Expected = GetUnitLocationOnSurface(Slot->GetSurfaceLocation());
             if (!Unit->GetActorLocation().Equals(Expected, 0.1f)) { bApplied = false; break; }
         }
     }
@@ -719,7 +719,7 @@ bool ABoardManager::RestorePlayerFormation()
             if (!IsValid(Unit) || !IsValid(Target)) { bApplied = false; break; }
             if (!Unit->IsAlive()) continue;
             if (!CaptureUnitPlacement(Unit, Applied, Reason) || Applied.Tile != Target
-                || !Unit->GetActorLocation().Equals(GetUnitLocationOnSurface(Unit, Target->GetSurfaceLocation()), 0.1f))
+                || !Unit->GetActorLocation().Equals(GetUnitLocationOnSurface(Target->GetSurfaceLocation()), 0.1f))
             {
                 bApplied = false;
                 break;
@@ -946,15 +946,15 @@ bool ABoardManager::ApplyUnitPlacement(ABattleUnitBase* Unit, ABoardTile* Tile, 
     {
         // Keep the combat owner's public placement function responsible for board actor movement.
         if (!Unit->PlaceOnTile(Tile) || !IsValid(Unit) || !IsValid(Tile)) return false;
-        const FVector Expected = GetUnitLocationOnSurface(Unit, Tile->GetSurfaceLocation());
+        const FVector Expected = GetUnitLocationOnSurface(Tile->GetSurfaceLocation());
         return Unit->GetActorLocation().Equals(Expected, 0.1f);
     }
     if (!IsValid(BenchSlot) || !BenchSlot->CanPlaceUnit() || IsValid(Unit->CurrentTile)) return false;
-    const FVector WaitingLocation = GetUnitLocationOnSurface(Unit, BenchSlot->GetSurfaceLocation());
+    const FVector WaitingLocation = GetUnitLocationOnSurface(BenchSlot->GetSurfaceLocation());
     if (!Unit->SetWaitingPlacement(WaitingLocation)) return false;
     BenchSlot->SetOccupiedUnit(Unit);
     if (BenchSlot->OccupiedUnit != Unit || !BenchSlot->HasConsistentOccupancy()) return false;
-    const FVector Expected = GetUnitLocationOnSurface(Unit, BenchSlot->GetSurfaceLocation());
+    const FVector Expected = GetUnitLocationOnSurface(BenchSlot->GetSurfaceLocation());
     return Unit->SetActorLocation(Expected,
         false, nullptr, ETeleportType::TeleportPhysics)
         && IsValid(Unit) && Unit->GetActorLocation().Equals(Expected, 0.1f);
@@ -998,7 +998,7 @@ bool ABoardManager::MoveOrSwapUnits(const FUnitPlacementSnapshot& Source, ABoard
         if (IsValid(Tile)) Surface = Tile->GetSurfaceLocation();
         else if (IsValid(BenchSlot)) Surface = BenchSlot->GetSurfaceLocation();
         else return false;
-        return Unit->GetActorLocation().Equals(GetUnitLocationOnSurface(Unit, Surface), 0.1f);
+        return Unit->GetActorLocation().Equals(GetUnitLocationOnSurface(Surface), 0.1f);
     };
     FUnitPlacementSnapshot Applied;
     if (bMoved && CaptureUnitPlacement(Source.Unit, Applied, OutFailureReason)
@@ -1121,7 +1121,7 @@ bool ABoardManager::OwnsTile(const ABoardTile* Tile) const
 ABoardTile* ABoardManager::GetTileByHex(int32 Q, int32 R) const
 {
     for (ABoardTile* Tile : Tiles)
-        if (OwnsTile(Tile) && Tile->HexQ == Q && Tile->HexR == R) return Tile;
+        if (IsValid(Tile) && Tile->OwningBoard == this && Tile->HexQ == Q && Tile->HexR == R) return Tile;
     return nullptr;
 }
 TArray<ABoardTile*> ABoardManager::GetNeighbors(ABoardTile* Tile) const
@@ -1139,12 +1139,63 @@ TArray<ABattleUnitBase*> ABoardManager::GetUnitsOnBoard() const
     TArray<ABattleUnitBase*> Result;
     for (ABoardTile* Tile : Tiles)
     {
-        if (!OwnsTile(Tile)) continue;
+        if (!IsValid(Tile) || Tile->OwningBoard != this) continue;
         ABattleUnitBase* Unit = Cast<ABattleUnitBase>(Tile->OccupiedUnit);
         if (IsValid(Unit) && Unit->CurrentTile == Tile && Unit->IsAlive()) Result.AddUnique(Unit);
     }
     return Result;
 }
+ABoardTile* ABoardManager::FindCombatLandingTile(const ABattleUnitBase* Unit, const ABattleUnitBase* Target) const
+{
+    if (bReleasingUnits || !IsValid(Unit) || !Unit->bInCombat || !Unit->IsAlive() || !Unit->IsEnemyTarget(Target)
+        || !OwnsTile(Unit->CurrentTile) || !OwnsTile(Target->CurrentTile)
+        || Unit->CurrentTile->OccupiedUnit != Unit || Target->CurrentTile->OccupiedUnit != Target) return nullptr;
+
+    ABoardTile* Source = Unit->CurrentTile;
+    if (ABattleUnitBase::HexDistance(Source, Target->CurrentTile) == 1) return Source;
+
+    ABoardTile* Best = nullptr;
+    int32 BestDistance = MAX_int32;
+    for (ABoardTile* Tile : GetNeighbors(Target->CurrentTile))
+    {
+        if (!Tile->CanPlaceUnit()) continue;
+        const int32 Distance = ABattleUnitBase::HexDistance(Source, Tile);
+        if (Distance < BestDistance)
+        {
+            Best = Tile;
+            BestDistance = Distance;
+        }
+    }
+    return Best;
+}
+
+bool ABoardManager::TryCombatLanding(ABattleUnitBase* Unit, ABattleUnitBase* Target, int32 ActionId)
+{
+    if (!IsValid(Unit) || ActionId <= 0 || Unit->ActiveActionId != ActionId
+        || Unit->ActionState != EUnitActionState::Casting || Reservations.Contains(Unit)) return false;
+
+    // Resolve the destination again at impact. A tile can become occupied after target selection.
+    ABoardTile* Destination = FindCombatLandingTile(Unit, Target);
+    if (!Destination) return false;
+    ABoardTile* Source = Unit->CurrentTile;
+    if (Source == Destination) return true;
+
+    const FVector Goal = Destination->GetSurfaceLocation() + FVector(0, 0, 1.f);
+    // Switch occupancy before moving the actor: overlap callbacks see the committed tile.
+    Source->ClearOccupant();
+    Destination->AssignOccupant(Unit);
+    const bool bMoved = Unit->SetActorLocation(Goal, false, nullptr, ETeleportType::TeleportPhysics)
+        || Unit->GetActorLocation().Equals(Goal);
+    if (!bMoved && IsValid(Destination) && Destination->OccupiedUnit == Unit
+        && IsValid(Source) && Source->CanPlaceUnit())
+    {
+        Destination->ClearOccupant();
+        Source->AssignOccupant(Unit);
+    }
+    return bMoved && IsValid(Unit) && Unit->bInCombat && Unit->IsAlive() && Unit->ActiveActionId == ActionId
+        && IsValid(Destination) && Unit->CurrentTile == Destination && Destination->OccupiedUnit == Unit;
+}
+
 bool ABoardManager::BuildPath(ABattleUnitBase* Unit, ABattleUnitBase* Target, bool bIgnoreUnits, TArray<ABoardTile*>& Path) const
 {
     Path.Reset();
@@ -1153,6 +1204,7 @@ bool ABoardManager::BuildPath(ABattleUnitBase* Unit, ABattleUnitBase* Target, bo
         || Unit->CurrentTile->OccupiedUnit != Unit || Target->CurrentTile->OccupiedUnit != Target) return false;
     ABoardTile* Start = Unit->CurrentTile;
     ABoardTile* Goal = nullptr;
+    const FVector TargetLocation = Target->CurrentTile->GetActorLocation();
     TArray<ABoardTile*> Queue; Queue.Add(Start);
     TMap<ABoardTile*, ABoardTile*> Parent; Parent.Add(Start, nullptr);
     // 모든 간선 비용이 같은 30칸 보드이므로 BFS로 충분하다. 출발 칸은 점유한 채 탐색한다.
@@ -1161,7 +1213,14 @@ bool ABoardManager::BuildPath(ABattleUnitBase* Unit, ABattleUnitBase* Target, bo
         ABoardTile* Current = Queue[Head];
         if (Current != Target->CurrentTile && ABattleUnitBase::HexDistance(Current, Target->CurrentTile) <= FMath::Max(0, Unit->FinalStats.AttackRange))
         { Goal = Current; break; }
-        for (ABoardTile* Neighbor : GetNeighbors(Current))
+        TArray<ABoardTile*> Neighbors = GetNeighbors(Current);
+        // BFS still chooses the fewest steps. When routes tie, try the step pointing closer to the enemy first.
+        Neighbors.StableSort([&TargetLocation](const ABoardTile& Left, const ABoardTile& Right)
+        {
+            return FVector::DistSquared2D(Left.GetActorLocation(), TargetLocation)
+                < FVector::DistSquared2D(Right.GetActorLocation(), TargetLocation);
+        });
+        for (ABoardTile* Neighbor : Neighbors)
         {
             if (Parent.Contains(Neighbor) || Neighbor->bBlocksMovement || Neighbor == Target->CurrentTile) continue;
             if (!bIgnoreUnits && ((IsValid(Neighbor->OccupiedUnit) && Neighbor->OccupiedUnit != Unit)

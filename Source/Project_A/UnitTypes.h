@@ -1,16 +1,27 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Templates/SubclassOf.h"
 #include "Engine/DataTable.h"
 #include "UnitTypes.generated.h"
 
 class USkeletalMesh;
 class UStaticMesh;
 class UMaterialInterface;
-class UTexture2D;
 class UAnimInstance;
 class UAnimSequence;
 class UAnimMontage;
+class USoundBase;
+class UTexture2D;
+class UNiagaraSystem;
+class UUnitSkillBase;
+
+// 모든 기물의 공통 승급 규칙. 개별 DT 행에 같은 배율을 반복 저장하지 않는다.
+namespace UnitProgression
+{
+    inline constexpr float TwoStarStatMultiplier = 1.8f;
+    inline float StatMultiplier(int32 Stars) { return Stars == 2 ? TwoStarStatMultiplier : 1.f; }
+}
 
 UENUM(BlueprintType)
 enum class EBattleTeam : uint8 { Player, Enemy };
@@ -25,7 +36,7 @@ UENUM(BlueprintType)
 enum class EUnitDamageType : uint8 { Physical, Magical, TrueDamage };
 
 UENUM(BlueprintType)
-enum class EUnitAttackDelivery : uint8 { Melee, Projectile };
+enum class EUnitAttackDelivery : uint8 { Melee, Projectile, Instant };
 
 // 원본과 최종 능력치는 같은 형식을 사용하지만 서로 다른 값으로 보관한다.
 // 사거리는 육각 타일 수다. 마나는 액티브를 가진 기물만 사용한다.
@@ -78,9 +89,13 @@ struct PROJECT_A_API FUnitAnimationDefinition
     UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UAnimSequence> IdleAnimation = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UAnimSequence> MoveAnimation = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UAnimMontage> AttackMontage = nullptr;
-    UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UAnimMontage> HitMontage = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UAnimMontage> DeathMontage = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UAnimMontage> SpawnMontage = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UAnimMontage> VictoryMontage = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="기절 중 재생할 모션. 비우면 모션만 생략하고 기절 판정/표시는 유지한다."))
+    TObjectPtr<UAnimMontage> StunMontage = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="체크하면 기절 모션을 한 번 재생한 뒤 마지막 자세를 유지한다. 해제하면 기절 동안 반복한다."))
+    bool bHoldStunLastFrame = false;
 };
 
 // 평타와 스킬이 같은 외형 규격을 사용한다. 메시가 비어 있으면 화면에는 표시하지 않는다.
@@ -95,6 +110,30 @@ struct PROJECT_A_API FUnitProjectileVisualDefinition
     UPROPERTY(EditAnywhere, BlueprintReadOnly) FVector Scale = FVector::OneVector;
     // 원본 메시의 긴 축/화살촉을 논리적 정면(+X)에 맞추는 상대 회전 보정이다.
     UPROPERTY(EditAnywhere, BlueprintReadOnly) FRotator Rotation = FRotator::ZeroRotator;
+    // 투사체를 따라 생성되는 꼬리 이펙트. 비워두면 꼬리를 표시하지 않는다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UNiagaraSystem> TrailSystem = nullptr;
+};
+
+UENUM(BlueprintType)
+enum class EUnitProjectileOriginComponent : uint8
+{
+    Body,
+    MainHand,
+    OffHand
+};
+
+USTRUCT(BlueprintType)
+struct PROJECT_A_API FUnitProjectileOrigin
+{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="발사 소켓이 들어 있는 컴포넌트. 장비 메시의 소켓은 Main Hand 또는 Off Hand를 고른다."))
+    EUnitProjectileOriginComponent Component = EUnitProjectileOriginComponent::Body;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="발사점 소켓. None이면 무기 메시 원점, Body에서는 기존 몸통 발사점을 사용한다."))
+    FName SocketName = NAME_None;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="발사점 기준 로컬 위치 보정. 소켓을 지정하면 소켓의 축과 크기를 따른다."))
+    FVector LocalOffset = FVector::ZeroVector;
 };
 
 USTRUCT(BlueprintType)
@@ -114,6 +153,15 @@ struct PROJECT_A_API FUnitBasicAttackDefinition
     UPROPERTY(EditAnywhere, BlueprintReadOnly) float ProjectileSpeed = 1000.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly) float ProjectileMaxLifetime = 10.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly) FUnitProjectileVisualDefinition ProjectileVisual;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly) FUnitProjectileOrigin ProjectileOrigin;
+    // 즉시 타격의 연결 연출. 일회성 Niagara에서 아래 두 월드 Position 파라미터를 사용한다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(EditCondition="Delivery == EUnitAttackDelivery::Instant", ToolTip="즉시 평타 연결 이펙트. User.BeamStart / User.BeamEnd(Position)를 전달한다. 비우면 피해만 적용한다."))
+    TObjectPtr<UNiagaraSystem> BeamEffect = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="평타가 실제로 적중할 때 대상 위치에서 재생할 효과음. 비워두면 재생하지 않는다."))
+    TObjectPtr<USoundBase> ImpactSound = nullptr;
+    // 공유 몽타주의 Unit Swing Sound Notify가 공격한 유닛의 설정을 읽는다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="평타를 휘두를 때 공격자 위치에서 재생할 소리. Unit Swing Sound Notify가 필요하며, 비워두면 Notify의 Default Sound를 사용한다. 둘 다 없으면 무음이다."))
+    TObjectPtr<USoundBase> SwingSound = nullptr;
 };
 
 UENUM(BlueprintType)
@@ -138,6 +186,13 @@ USTRUCT(BlueprintType)
 struct PROJECT_A_API FUnitStatModifier
 {
     GENERATED_BODY()
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) float HealthPercent = 0.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) float AttackDamagePercent = 0.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) float AbilityPowerPercent = 0.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) float ArmorPercent = 0.f;
+    // 평타/피격 마나의 증가율. 장비 여러 개의 값은 합산한다.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) float ManaGainPercent = 0.f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) float StartMana = 0.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) float MaxHealth = 0.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) float AttackDamage = 0.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) float AbilityPower = 0.f;
@@ -155,6 +210,8 @@ struct PROJECT_A_API FUnitStatModifier
     UPROPERTY(EditAnywhere, BlueprintReadWrite) float CriticalMultiplier = 0.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) bool bStun = false;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) bool bBlockManaGain = false;
+    // 승리의 축복처럼 대상 사망 시 즉시 끝나는 효과만 사용한다. 기존 효과의 수명은 유지한다.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite) bool bRemoveOnDeath = false;
 };
 
 USTRUCT(BlueprintType)
@@ -219,6 +276,8 @@ struct PROJECT_A_API FUnitCombatPolicy
     UPROPERTY(EditAnywhere, BlueprintReadWrite) float BlockedTargetGraceSeconds = 1.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) float NotifyTimeoutGraceSeconds = 0.15f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) float MaxAttackSpeed = 5.f;
+    // 유닛 DT의 보스 플래그와 분리한다. 향후 적 생성 경로에서 0.5면 기절 시간 절반.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta=(ClampMin="0", ClampMax="1")) float StunDurationMultiplier = 1.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) int32 MaxTriggerDepth = 8;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) EUnitNegativeResistancePolicy NegativeResistance = EUnitNegativeResistancePolicy::ClampToZero;
     UPROPERTY(EditAnywhere, BlueprintReadWrite) EUnitShieldOrder ShieldOrder = EUnitShieldOrder::EarliestExpiry;
@@ -297,18 +356,19 @@ struct PROJECT_A_API FUnitDefinition : public FTableRowBase
 {
     GENERATED_BODY()
     // 데이터 테이블의 RowName이 유닛 ID다. 별도 ID를 중복 저장하지 않는다.
-    UPROPERTY(EditAnywhere, BlueprintReadOnly) FText DisplayName;
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(MultiLine=true)) FText Description;
-    UPROPERTY(EditAnywhere, BlueprintReadOnly) TObjectPtr<UTexture2D> Icon = nullptr;
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1", ClampMax="5")) int32 Cost = 1;
-    UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FName> RoleTags;
-    UPROPERTY(EditAnywhere, BlueprintReadOnly) FUnitStats BaseStats;
-    // 1/2성 표준. 기존 테스트 행을 읽기 위한 배율 필드이며 새 행은 1.8을 사용한다.
-    UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<float> StarHealthMultipliers = {1.f, 1.8f};
-    UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<float> StarAttackMultipliers = {1.f, 1.8f};
-    UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bIsBoss = false;
-    UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FUnitSkillDefinition> Skills;
-    UPROPERTY(EditAnywhere, BlueprintReadOnly) FUnitBasicAttackDefinition BasicAttack;
-    UPROPERTY(EditAnywhere, BlueprintReadOnly) FUnitVisualDefinition Visuals;
-    UPROPERTY(EditAnywhere, BlueprintReadOnly) FUnitAnimationDefinition Animations;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="화면에 표시할 유닛 이름. 비워두면 기존 RowName을 표시한다.")) FText DisplayName;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="UI") TObjectPtr<UTexture2D> Portrait = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1", ClampMax="5", ToolTip="1~5코스트 분류. 초기화 시 범위를 검사하며 현재 상점 구매 가격은 별도 Offer.Cost를 사용한다.")) int32 Cost = 1;
+    // 적 전용 유닛만 체크한다. 전투 생성과 테스트 목록에서는 제외하지 않는다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(DisplayName="Exclude From Shop", ToolTip="체크하면 상점과 유닛 보상 후보에서 제외한다. 적 편성 및 전투 테스트에서는 계속 사용할 수 있다."))
+    bool bExcludeFromShop = false;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="1성 원본 능력치. 성급 배율과 영구 성장, 장비, 임시 효과를 적용해 최종 능력치를 계산한다.")) FUnitStats BaseStats;
+    // 새 행은 스킬 BP 클래스만 장착한다. 설정과 실행 상태는 스킬 객체가 소유한다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="장착할 스킬 BP/C++ 클래스 목록. 액티브 최대 1개, 패시브 여러 개. 스킬 수치는 각 스킬 BP에서 설정한다.")) TArray<TSubclassOf<UUnitSkillBase>> SkillClasses;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="평타의 근접/투사체 판정, 피해식, 타격 시점, 투사체 외형. 액티브/패시브 설정과 별개다.")) FUnitBasicAttackDefinition BasicAttack;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="몸체 메시, 머티리얼, 전체 외형 보정과 양손 무기/소켓 설정.")) FUnitVisualDefinition Visuals;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ToolTip="공통 AnimBP와 대기/이동/평타/사망/소환 모션. 스킬 몽타주는 스킬 BP에서 설정한다.")) FUnitAnimationDefinition Animations;
+    // 개별 스킬 연출이 명확한 유닛은 공통 반짝임만 끌 수 있다. 기존 행은 켠 상태를 유지한다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(DisplayName="Play Common Skill Cast Effect", ToolTip="액티브 시전 시작에 BP_UnitBase의 공통 SkillCastEffect(노란 반짝임)를 재생한다. 끄더라도 스킬 BP의 개별 이펙트·소리·무기 발광과 피해 판정은 유지한다."))
+    bool bPlayCommonSkillCastEffect = true;
 };

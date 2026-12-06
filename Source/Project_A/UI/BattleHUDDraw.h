@@ -1,0 +1,98 @@
+#pragma once
+#include "BattleHUDStyle.h"
+#include "Rendering/DrawElements.h"
+#include "Styling/CoreStyle.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Engine/Texture2D.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Fonts/FontMeasure.h"
+#include "Rendering/SlateRenderer.h"
+
+namespace BattleHUDDraw
+{
+    inline const FLinearColor Muted(0.62f, 0.7f, 0.79f, 1.f);
+    inline const FLinearColor Green(0.35f, 0.94f, 0.58f, 1.f);
+    inline const FLinearColor Red(1.f, 0.3f, 0.25f, 1.f);
+    inline FSlateRect PanelRect(float X, float Y, float W, float H) { return FSlateRect(X, Y, X+W, Y+H); }
+    inline FString Number(float V) { return FText::AsNumber(FMath::RoundToInt(V)).ToString(); }
+    inline FSlateFontInfo Font(const UBattleHUDStyle& Style, float Size)
+    {
+        FSlateFontInfo Result = Style.Font.FontObject ? Style.Font : FCoreStyle::GetDefaultFontStyle("Regular", 16);
+        Result.Size = FMath::Max(8, FMath::RoundToInt(Size)); return Result;
+    }
+    inline TArray<FString> Wrap(const FString& Text, float Width, const FSlateFontInfo& FontInfo)
+    {
+        TArray<FString> Lines; FString Line;
+        for (TCHAR C : Text)
+        {
+            if (C == '\r') continue;
+            if (C == '\n') { Lines.Add(Line); Line.Reset(); continue; }
+            const FString Candidate = Line + FString::Chr(C);
+            const float Length = FSlateApplication::IsInitialized()
+                ? FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Candidate, FontInfo).X
+                : Candidate.Len() * FontInfo.Size;
+            if (!Line.IsEmpty() && Length > Width) { Lines.Add(Line); Line.Reset(); }
+            Line.AppendChar(C);
+        }
+        if (!Line.IsEmpty()) Lines.Add(Line);
+        return Lines;
+    }
+    struct FPainter
+    {
+        const FGeometry& G; FSlateWindowElementList& E; int32 Layer; float S; const UBattleHUDStyle& Style;
+        void Box(FSlateRect R, FLinearColor Color, float Radius = 6.f, FLinearColor Border = FLinearColor::Transparent)
+        {
+            const FVector2D P(R.Left*S, R.Top*S), Size((R.Right-R.Left)*S, (R.Bottom-R.Top)*S);
+            if (Border.A > 0.f)
+            {
+                FSlateRoundedBoxBrush Outer(Border, Radius*S);
+                FSlateDrawElement::MakeBox(E, Layer++, G.ToPaintGeometry(Size, FSlateLayoutTransform(P)), &Outer, ESlateDrawEffect::None, Border);
+                FSlateRoundedBoxBrush Inner(Color, FMath::Max(0.f, Radius-1.5f)*S);
+                FSlateDrawElement::MakeBox(E, Layer++, G.ToPaintGeometry(Size-FVector2D(3*S), FSlateLayoutTransform(P+FVector2D(1.5*S))), &Inner, ESlateDrawEffect::None, Color);
+            }
+            else
+            {
+                FSlateRoundedBoxBrush Brush(Color, Radius*S);
+                FSlateDrawElement::MakeBox(E, Layer++, G.ToPaintGeometry(Size, FSlateLayoutTransform(P)), &Brush, ESlateDrawEffect::None, Color);
+            }
+        }
+        void Text(const FString& Value, float X, float Y, float Size = 18.f, FLinearColor Color = FLinearColor::White)
+        {
+            const auto FontInfo=Font(Style,Size*S);
+            const FVector2D Extent=FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Value,FontInfo);
+            FSlateDrawElement::MakeText(E, Layer++, G.ToPaintGeometry(Extent.ComponentMax(FVector2D(1,1)),
+                FSlateLayoutTransform(FVector2D(X*S,Y*S))), Value, FontInfo, ESlateDrawEffect::None, Color);
+        }
+        void Gold(int32 Amount, float X, float Y, float Size = 18.f)
+        {
+            if (!Style.GoldIcon)
+            {
+                Text(FString::Printf(TEXT("%d 골드"),Amount),X,Y,Size,Style.Accent);
+                return;
+            }
+            const float Side=Size*1.25f;
+            FSlateBrush Brush; Brush.SetResourceObject(Style.GoldIcon); Brush.DrawAs=ESlateBrushDrawType::Image;
+            FSlateDrawElement::MakeBox(E,Layer++,G.ToPaintGeometry(FVector2D(Side*S,Side*S),
+                FSlateLayoutTransform(FVector2D(X*S,Y*S))),&Brush);
+            Text(FString::FromInt(Amount),X+Side+6.f,Y,Size,Style.Accent);
+        }
+        void Icon(UTexture2D* Texture, FSlateRect R, const FString& Fallback, FLinearColor Tint)
+        {
+            Box(R, FLinearColor(Tint.R*.22f, Tint.G*.22f, Tint.B*.22f,1), 7.f, Tint.CopyWithNewOpacity(.75f));
+            if (Texture)
+            {
+                FSlateBrush Brush; Brush.SetResourceObject(Texture); Brush.DrawAs = ESlateBrushDrawType::Image;
+                FSlateDrawElement::MakeBox(E, Layer++, G.ToPaintGeometry(
+                    FVector2D((R.Right-R.Left-6)*S,(R.Bottom-R.Top-6)*S),
+                    FSlateLayoutTransform(FVector2D((R.Left+3)*S,(R.Top+3)*S))), &Brush);
+            }
+            else
+            {
+                const float Side = FMath::Min(R.Right-R.Left,R.Bottom-R.Top);
+                const FString Label=Fallback.Left(2);const float PointSize=Side*.26f;
+                const FVector2D Extent=FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Label,Font(Style,PointSize*S));
+                Text(Label,(R.Left+R.Right)*.5f-Extent.X/(2*S),(R.Top+R.Bottom)*.5f-Extent.Y/(2*S),PointSize,Tint);
+            }
+        }
+    };
+}

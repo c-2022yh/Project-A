@@ -6,10 +6,16 @@
 #include "BoardManager.h"
 #include "BoardTile.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/World.h"
 #include "GameFramework/HUD.h"
 #include "Kismet/GameplayStatics.h"
+#include "Shop/ShopPanel.h"
+#include "Shop/ShopTransactionManager.h"
+#include "UI/BattleHUDSubsystem.h"
+#include "UI/BattleHUDWidget.h"
+#include "InputKeyEventArgs.h"
 
 // Drop callbacks see the final placement before receiving the drag-ended notification.
 struct AAutoBattlePlayerController::FScopedDragNotifications
@@ -41,10 +47,12 @@ AAutoBattlePlayerController::AAutoBattlePlayerController()
 
 void AAutoBattlePlayerController::SelectUnit(ABattleUnitBase* Unit)
 {
+    if (Unit) InspectUnit(Unit);
     const AAutoBattleGameMode* Mode = Cast<AAutoBattleGameMode>(UGameplayStatics::GetGameMode(this));
     if (!Mode || !IsUnitInteractionAllowed(Unit) || !Mode->BattleUnits.Contains(Unit))
     {
-        ClearSelection();
+        CancelUnitDrag(); SetSelectedUnitInternal(nullptr);
+        if (!Unit) ClearInspection();
         return;
     }
     if (SelectedUnit == Unit) return;
@@ -56,9 +64,14 @@ void AAutoBattlePlayerController::SelectUnit(ABattleUnitBase* Unit)
 
 void AAutoBattlePlayerController::ClearSelection()
 {
+    ABattleUnitBase* PreviousInspection = InspectedUnit;
     const uint32 PreviousRevision = SelectionRevision;
     CancelUnitDrag();
-    if (SelectionRevision == PreviousRevision && !IsUnitDragActive()) SetSelectedUnitInternal(nullptr);
+    if (SelectionRevision == PreviousRevision && !IsUnitDragActive())
+    {
+        SetSelectedUnitInternal(nullptr);
+        if (InspectedUnit == PreviousInspection) ClearInspection();
+    }
 }
 
 void AAutoBattlePlayerController::SetSelectedUnitInternal(ABattleUnitBase* Unit)
@@ -125,6 +138,10 @@ bool AAutoBattlePlayerController::BeginUnitDrag(ABattleUnitBase* Unit)
 bool AAutoBattlePlayerController::EndUnitDrag()
 {
     if (!bUnitDragPending) return false;
+    float SaleX, SaleY;
+    if (bIsUnitDragging && GetMousePosition(SaleX, SaleY))
+        if (auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>())
+            if (UI->GetHUD() && UI->GetHUD()->IsOverSaleArea(FVector2D(SaleX, SaleY))) return TrySellDraggedUnit();
     FScopedDragNotifications Notifications(*this);
     ABattleUnitBase* Unit = DraggedUnit.Get();
     const uint32 Session = DragSessionRevision;
@@ -215,20 +232,101 @@ ABoardManager* AAutoBattlePlayerController::GetBoardManager() const
     return IsValid(Mode) ? Mode->BoardManager.Get() : nullptr;
 }
 
+float AAutoBattlePlayerController::ScreenSelectionScore(FVector2D Point, const FBox2D& Bounds, FVector2D Padding, FVector2D Offset)
+{
+    if (!Bounds.bIsValid) return -1.f;
+    const FVector2D Center=Bounds.GetCenter()+Offset;
+    const FVector2D Extent=Bounds.GetExtent()+Padding.ComponentMax(FVector2D::ZeroVector);
+    const FVector2D Delta=Point-Center;
+    if (FMath::Abs(Delta.X)>Extent.X || FMath::Abs(Delta.Y)>Extent.Y) return -1.f;
+    return FMath::Square(Delta.X/FMath::Max(1.,Extent.X))+FMath::Square(Delta.Y/FMath::Max(1.,Extent.Y));
+}
+
+ABattleUnitBase* AAutoBattlePlayerController::FindUnitAtScreenPosition(FVector2D Point) const
+{
+    const auto* Mode=GetWorld()?GetWorld()->GetAuthGameMode<AAutoBattleGameMode>():nullptr;
+    if (!Mode) return nullptr;
+    int32 Width=0,Height=0;GetViewportSize(Width,Height);
+    const float Scale=FMath::Max(.5f,FMath::Min(Width/1920.f,Height/1080.f));
+    float Best=TNumericLimits<float>::Max();ABattleUnitBase* Result=nullptr;
+    for (ABattleUnitBase* Unit:Mode->BattleUnits)
+    {
+        if (!IsValid(Unit)||!Unit->IsAlive()||Unit->IsHidden()||!Unit->Body||!Unit->Body->GetSkeletalMeshAsset()) continue;
+        const FBox Box=Unit->Body->Bounds.GetBox();FBox2D Screen(ForceInit);
+        for(int32 I=0;I<8;++I)
+        {
+            FVector2D P;
+            if(ProjectWorldLocationToScreen(FVector(I&1?Box.Max.X:Box.Min.X,I&2?Box.Max.Y:Box.Min.Y,I&4?Box.Max.Z:Box.Min.Z),P,true))Screen+=P;
+        }
+        const float Score=ScreenSelectionScore(Point,Screen,UnitClickPadding*Scale,UnitClickOffset*Scale);
+        if(Score>=0 && Score<Best){Best=Score;Result=Unit;}
+    }
+    return Result;
+}
+
 bool AAutoBattlePlayerController::GetBoardClickHit(FHitResult& Hit)
 {
     Hit = FHitResult();
     const ABoardManager* Board = GetBoardManager();
     if (!IsValid(Board) || !Board->CanProcessWorldInput() || IsPointerOverHUD()) return false;
-    return GetHitResultUnderCursor(ECC_Visibility, true, Hit);
+    FVector RayOrigin;
+    FVector RayDirection;
+    if (!DeprojectMousePositionToWorld(RayOrigin, RayDirection)) return false;
+
+    // 바닥의 캡슐 대신 화면에 그려진 몸체와 머리를 기준으로 먼저 선택한다.
+    float MouseX=0,MouseY=0;
+    if(GetMousePosition(MouseX,MouseY))
+        if(ABattleUnitBase* Unit=FindUnitAtScreenPosition(FVector2D(MouseX,MouseY)))
+        {
+            Hit.HitObjectHandle=FActorInstanceHandle(Unit);Hit.Component=Unit->SelectionCollision;
+            Hit.Location=Hit.ImpactPoint=Unit->GetActorLocation();Hit.bBlockingHit=true;return true;
+        }
+
+    // 유닛의 선택 캡슐을 먼저 확인해 바닥보다 위의 몸통/머리도 클릭할 수 있게 한다.
+    // 캡슐은 단순 충돌이며, 타일의 정확한 모양 판정은 아래 기존 복잡 충돌 경로를 유지한다.
+    FHitResult UnitHit;
+    FCollisionQueryParams UnitQuery(SCENE_QUERY_STAT(UnitBodySelection), false);
+    if (GetWorld() && GetWorld()->LineTraceSingleByChannel(
+        UnitHit, RayOrigin, RayOrigin + RayDirection * 100000.0f, ECC_Visibility, UnitQuery))
+    {
+        ABattleUnitBase* ClickedUnit = Cast<ABattleUnitBase>(UnitHit.GetActor());
+        const AAutoBattleGameMode* Mode = Cast<AAutoBattleGameMode>(UGameplayStatics::GetGameMode(this));
+        if (IsValid(ClickedUnit) && ClickedUnit->IsAlive() && IsValid(Mode) && Mode->BattleUnits.Contains(ClickedUnit))
+        {
+            Hit = UnitHit;
+            return true;
+        }
+    }
+
+    FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(UnitSelection), true);
+    if (const AAutoBattleGameMode* Mode = Cast<AAutoBattleGameMode>(UGameplayStatics::GetGameMode(this)))
+        for (ABattleUnitBase* Unit : Mode->BattleUnits)
+            if (IsValid(Unit)) QueryParams.AddIgnoredActor(Unit);
+
+    if (!GetWorld() || !GetWorld()->LineTraceSingleByChannel(
+        Hit, RayOrigin, RayOrigin + RayDirection * 100000.0f, ECC_Visibility, QueryParams)) return false;
+
+    ABattleUnitBase* Unit = nullptr;
+    if (const ABoardTile* Tile = Cast<ABoardTile>(Hit.GetActor()))
+        Unit = Cast<ABattleUnitBase>(Tile->OccupiedUnit);
+    else if (const ABenchTile* Slot = Cast<ABenchTile>(Hit.GetActor()))
+        Unit = Cast<ABattleUnitBase>(Slot->OccupiedUnit);
+    if (IsValid(Unit))
+    {
+        Hit.HitObjectHandle = FActorInstanceHandle(Unit);
+        Hit.Component = Unit->SelectionCollision;
+    }
+    return true;
 }
 
-// [UI 연결 경계] Canvas HitBox만 확인한다. UMG 팝업을 포함한 전역 차단은 BoardManager의 사유별 잠금 호출이 필요하다.
+// Canvas 상점 버튼이나 HUD HitBox 위에서는 보드 입력을 보류한다.
 bool AAutoBattlePlayerController::IsPointerOverHUD() const
 {
     float X = 0.0f;
     float Y = 0.0f;
     if (!GetMousePosition(X, Y)) return false;
+    if (const auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>(); UI && UI->IsOverUI(FVector2D(X, Y))) return true;
+    if (const UShopPanel* Panel = GetWorld()->GetSubsystem<UShopPanel>(); Panel && Panel->IsOverButton(FVector2D(X, Y))) return true;
     return GetHUD() && GetHUD()->GetHitBoxAtCoordinates(FVector2D(X, Y), true) != nullptr;
 }
 
@@ -244,9 +342,8 @@ bool AAutoBattlePlayerController::IsUnitInteractionAllowed(ABattleUnitBase* Unit
     return IsValid(Board) && Board->CanInteractWithUnit(Unit);
 }
 
-AActor* AAutoBattlePlayerController::GetDragDropSlotAtCursor(FHitResult* OutHit) const
+AActor* AAutoBattlePlayerController::GetDragDropSlotAtCursor() const
 {
-    if (OutHit) *OutHit = FHitResult();
     ABattleUnitBase* UnitBeingDragged = DraggedUnit.Get();
     if (IsPointerOverHUD() || !IsUnitInteractionAllowed(UnitBeingDragged)) return nullptr;
 
@@ -263,7 +360,6 @@ AActor* AAutoBattlePlayerController::GetDragDropSlotAtCursor(FHitResult* OutHit)
     FHitResult Hit;
     if (!GetWorld() || !GetWorld()->LineTraceSingleByChannel(
         Hit, RayOrigin, RayOrigin + RayDirection * 100000.0f, ECC_Visibility, QueryParams)) return nullptr;
-    if (OutHit) *OutHit = Hit;
     AActor* HitActor = Hit.GetActor();
     return Cast<ABoardTile>(HitActor) || Cast<ABenchTile>(HitActor) ? HitActor : nullptr;
 }
@@ -296,7 +392,9 @@ void AAutoBattlePlayerController::PlayerTick(float DeltaSeconds)
         return;
     }
 
-    if (SelectedUnit != nullptr && (!IsValid(SelectedUnit) || !IsUnitInteractionAllowed(SelectedUnit))) ClearSelection();
+    if (InspectedUnit && (!IsValid(InspectedUnit) || InspectedUnit->GetWorld() != GetWorld())) ClearInspection();
+    if (SelectedUnit != nullptr && (!IsValid(SelectedUnit) || !IsUnitInteractionAllowed(SelectedUnit)))
+    { CancelUnitDrag(); SetSelectedUnitInternal(nullptr); }
 
     if (bUnitDragPending)
     {
@@ -323,14 +421,28 @@ void AAutoBattlePlayerController::PlayerTick(float DeltaSeconds)
 
     // Listeners may have changed popup locks or the game phase during this tick.
     if (!IsValid(Board) || !Board->CanProcessWorldInput()) return;
-    FHitResult Hit;
     AActor* SlotActor = nullptr;
-    if (bIsUnitDragging) SlotActor = GetDragDropSlotAtCursor(&Hit);
-    else if (!IsPointerOverHUD() && GetHitResultUnderCursor(ECC_Visibility, true, Hit)) SlotActor = Hit.GetActor();
+    if (bIsUnitDragging) SlotActor = GetDragDropSlotAtCursor();
+    else if (!IsPointerOverHUD())
+    {
+        FHitResult Hit;
+        if (GetBoardClickHit(Hit)) SlotActor = Hit.GetActor();
+    }
+    // 캡슐에 마우스를 올린 경우에도 기존 UI가 같은 유닛/점유 칸을 조회하도록 변환한다.
+    if (ABattleUnitBase* HoveredUnit = Cast<ABattleUnitBase>(SlotActor); IsValid(HoveredUnit) && HoveredUnit->IsAlive())
+    {
+        SlotActor = HoveredUnit->CurrentTile;
+        if (!SlotActor)
+        {
+            for (ABenchTile* Slot : Board->BenchSlots)
+                if (IsValid(Slot) && Slot->OccupiedUnit == HoveredUnit) { SlotActor = Slot; break; }
+        }
+    }
     HoveredTile = Cast<ABoardTile>(SlotActor);
     HoveredBenchSlot = Cast<ABenchTile>(SlotActor);
 
-    if (IsValid(SelectedUnit) && SelectedUnit->IsAlive())
+    if (IsValid(SelectedUnit) && SelectedUnit->IsAlive()
+        && !(bUseNativeBattleHUD && GetWorld()->GetSubsystem<UBattleHUDSubsystem>()->IsActive()))
         DrawDebugCircle(GetWorld(), SelectedUnit->GetActorLocation(),
             SelectedUnit->GetSelectionRadius() * 1.4f,
             32, FColor::Yellow, false, -1, 0, 8, FVector::ForwardVector, FVector::RightVector, false);
