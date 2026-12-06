@@ -20,7 +20,7 @@ namespace
     struct FUnitInfoTextLayout
     {
         float BarY,BarHeight,BarStep,BarX,MetadataY,SeparatorY,StatsY,StatStep,SkillsSeparatorY,SkillsY,SkillStep;
-        explicit FUnitInfoTextLayout(const FBattleUnitInfoFontSizes& F)
+        explicit FUnitInfoTextLayout(const FBattleUnitInfoFontSizes& F,float IconSize)
         {
             BarY=FMath::Max(51.f,FMath::Max(F.Name,F.Stars)+29.f);
             BarHeight=FMath::Max(19.f,FMath::Max(F.BarLabel,F.BarValue)+5.f);
@@ -28,7 +28,7 @@ namespace
             MetadataY=BarY+BarStep*2.f+1.f;SeparatorY=MetadataY+F.Metadata+11.f;
             StatsY=SeparatorY+13.f;StatStep=FMath::Max(27.f,FMath::Max(F.StatLabel,F.StatValue)+13.f);
             SkillsSeparatorY=StatsY+StatStep*4.f+7.f;SkillsY=SkillsSeparatorY+14.f;
-            SkillStep=FMath::Max(50.f,F.SkillName+F.SkillType+14.f);
+            SkillStep=FMath::Max(IconSize+12.f,F.SkillName+F.SkillType+20.f);
         }
     };
 }
@@ -81,7 +81,7 @@ void UBattleHUDWidget::LayoutUnitInfo()
         auto& Card=UnitDetailCards.AddDefaulted_GetRef();Card.Title=Item.Label.ToString();
         Card.Body=BattleUIData::ItemText(Item);Card.Icon=Item.Icon?Item.Icon:Style->DefaultItemIcon;++Items;
     }
-    const auto& UF=Style->UnitInfoFonts;const FUnitInfoTextLayout MainLayout(UF);
+    const auto& UF=Style->UnitInfoFonts;const FUnitInfoTextLayout MainLayout(UF,FMath::Clamp(Style->UnitInfoSkillIconSize,16.f,96.f));
     const float MainW=FMath::Max(FMath::Clamp(Style->HoverInfoWidth,340.f,500.f),72.f+2.f*(7.f*UF.StatLabel+3.25f*UF.StatValue+12.f));
     const float MainH=MainLayout.SkillsY+26.f+Unit->GetEquippedSkills().Num()*MainLayout.SkillStep+(Items?70.f:0.f);
     const float DetailW=FMath::Clamp(Style->UnitDetailWidth,260.f,500.f),Gap=10.f;
@@ -100,11 +100,12 @@ void UBattleHUDWidget::LayoutUnitInfo()
             const float Minimum=FMath::Min(F.Body,Style->MinimumDescriptionFontSize);
             Card.TitleFontSize=F.Title;Card.BodyFontSize=FMath::Max(Minimum,F.Body-Reduction);
             Card.Padding=CardPadding;
+            Card.IconSize=Card.bSkill?FMath::Clamp(Style->SkillDescriptionIconSize,16.f,96.f):32.f;
             CanShrink|=Card.BodyFontSize>Minimum;
             const float InnerWidth=FMath::Max(40.f,DetailW-CardPadding.Left-CardPadding.Right);
-            const int32 TitleLines=FMath::Min(2,Wrap(Card.Title,InnerWidth-42.f,Font(*Style,Card.TitleFontSize)).Num());
-            Card.HeaderHeight=CardPadding.Top+FMath::Max(32.f,TitleLines*(Card.TitleFontSize+2.f))+8.f;
-            Card.Lines=Wrap(Card.Body,InnerWidth,Font(*Style,Card.BodyFontSize));
+            const int32 TitleLines=FMath::Min(2,Wrap(Card.Title,InnerWidth-Card.IconSize-10.f,Font(*Style,Card.TitleFontSize)).Num());
+            Card.HeaderHeight=CardPadding.Top+FMath::Max(Card.IconSize,TitleLines*(Card.TitleFontSize+2.f))+8.f;
+            Card.Lines=BattleHUDRichText::Wrap(Card.Body,InnerWidth,Font(*Style,Card.BodyFontSize));
             StackH+=DescriptionHeight(Card)+Spacing;
         }
         StackH=FMath::Max(0.f,StackH-Spacing);
@@ -119,7 +120,7 @@ void UBattleHUDWidget::LayoutUnitInfo()
         for(auto& Card:UnitDetailCards)
         {
             const int32 MaxLines=FMath::Max(1,FMath::FloorToInt((Each-Card.HeaderHeight-8.f-Card.Padding.Bottom+5.f)/(Card.BodyFontSize+5.f)));
-            if(Card.Lines.Num()>MaxLines){Card.Lines.SetNum(MaxLines);Card.Lines.Last()+=TEXT("…");}
+            if(Card.Lines.Num()>MaxLines){Card.Lines.SetNum(MaxLines);Card.Lines.Last().Append(TEXT("…"),BattleHUDRichText::ETone::Normal);}
             StackH+=DescriptionHeight(Card)+Spacing;
         }
         StackH=FMath::Max(0.f,StackH-Spacing);
@@ -156,7 +157,8 @@ int32 UBattleHUDWidget::PaintInfo(const FGeometry& G,FSlateWindowElementList& E,
     const FGeometry MainG=G.MakeChild(FVector2D(W,H)*DesignScale,
         FSlateLayoutTransform(FVector2D(InfoMainRect.Left,InfoMainRect.Top)*DesignScale));
     FPainter P{MainG,E,L,DesignScale,*Style};
-    const auto& UF=Style->UnitInfoFonts;const FUnitInfoTextLayout M(UF);
+    const float SkillIcon=FMath::Clamp(Style->UnitInfoSkillIconSize,16.f,96.f);
+    const auto& UF=Style->UnitInfoFonts;const FUnitInfoTextLayout M(UF,SkillIcon);
     P.Box(PanelRect(0,0,W,H),Style->Background,10,Style->Outline);
     const FString Name=Unit->Definition.DisplayName.IsEmpty()?Unit->UnitID.ToString():Unit->Definition.DisplayName.ToString();
     P.Text(Name,16,13,UF.Name);P.Text(FString::ChrN(Unit->StarLevel,TCHAR(0x2605)),W-70,15,UF.Stars,Style->Accent);
@@ -187,8 +189,9 @@ int32 UBattleHUDWidget::PaintInfo(const FGeometry& G,FSlateWindowElementList& E,
     P.Box(PanelRect(16,M.SkillsSeparatorY,W-32,1),Style->Outline,0);float Y=M.SkillsY;
     for(const auto* Skill:Unit->GetEquippedSkills())if(Skill)
     {
-        P.Icon(Skill->Icon?Skill->Icon:Style->DefaultSkillIcon,PanelRect(16,Y,38,38),BattleUIData::SkillName(Skill),Style->Outline);
-        P.Text(BattleUIData::SkillName(Skill),64,Y+3,UF.SkillName);P.Text(Skill->IsA<UUnitActiveSkill>()?TEXT("액티브"):TEXT("패시브"),64,Y+UF.SkillName+7,UF.SkillType,Muted);Y+=M.SkillStep;
+        P.Icon(Skill->Icon?Skill->Icon:Style->DefaultSkillIcon,PanelRect(16,Y,SkillIcon,SkillIcon),BattleUIData::SkillName(Skill),Style->Outline);
+        const float TextY=Y+FMath::Max(3.f,(SkillIcon-UF.SkillName-UF.SkillType-10.f)*.5f);
+        P.Text(BattleUIData::SkillName(Skill),26+SkillIcon,TextY,UF.SkillName);P.Text(Skill->IsA<UUnitActiveSkill>()?TEXT("액티브"):TEXT("패시브"),26+SkillIcon,TextY+UF.SkillName+10.f,UF.SkillType,Muted);Y+=M.SkillStep;
     }
     auto* Manager=GetTransactions();int32 ItemIndex=0;
     for(const FName Id:Unit->GetEquippedItems())
@@ -201,12 +204,13 @@ int32 UBattleHUDWidget::PaintInfo(const FGeometry& G,FSlateWindowElementList& E,
     {
         const auto& R=Card.Rect;Cards.Box(R,Style->Background,9,Style->Outline);
         const auto& Pad=Card.Padding;
-        Cards.Icon(Card.Icon,PanelRect(R.Left+Pad.Left,R.Top+Pad.Top,32,32),Card.Title,Style->Outline);
-        const auto Titles=Wrap(Card.Title,R.Right-R.Left-Pad.Left-Pad.Right-42.f,Font(*Style,Card.TitleFontSize));
-        for(int32 I=0;I<FMath::Min(2,Titles.Num());++I)Cards.Text(Titles[I],R.Left+Pad.Left+42.f,R.Top+Pad.Top+I*(Card.TitleFontSize+2.f),Card.TitleFontSize,Style->Accent);
+        Cards.Icon(Card.Icon,PanelRect(R.Left+Pad.Left,R.Top+Pad.Top,Card.IconSize,Card.IconSize),Card.Title,Style->Outline);
+        const auto Titles=Wrap(Card.Title,R.Right-R.Left-Pad.Left-Pad.Right-Card.IconSize-10.f,Font(*Style,Card.TitleFontSize));
+        const float TitleY=R.Top+Pad.Top+FMath::Max(0.f,(Card.IconSize-FMath::Min(2,Titles.Num())*(Card.TitleFontSize+2.f))*.5f);
+        for(int32 I=0;I<FMath::Min(2,Titles.Num());++I)Cards.Text(Titles[I],R.Left+Pad.Left+Card.IconSize+10.f,TitleY+I*(Card.TitleFontSize+2.f),Card.TitleFontSize,Style->Accent);
         Cards.Box(PanelRect(R.Left+Pad.Left,R.Top+Card.HeaderHeight,R.Right-R.Left-Pad.Left-Pad.Right,1),Style->Outline,0);
         float LineY=R.Top+Card.HeaderHeight+8.f;
-        for(const auto& Line:Card.Lines){Cards.Text(Line,R.Left+Pad.Left,LineY,Card.BodyFontSize);LineY+=Card.BodyFontSize+5.f;}
+        for(const auto& Line:Card.Lines){Cards.RichLine(Line,R.Left+Pad.Left,LineY,Card.BodyFontSize);LineY+=Card.BodyFontSize+5.f;}
     }
     return Cards.Layer;
 }

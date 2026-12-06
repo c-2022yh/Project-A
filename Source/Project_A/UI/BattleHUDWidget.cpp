@@ -99,7 +99,8 @@ void UBattleHUDWidget::Layout()
     DesignScale = FMath::Max(.1, FMath::Min(RootSize.X/Ref.X,RootSize.Y/Ref.Y));
     DesignOrigin = (RootSize-Ref*DesignScale)*.5f;
     RegionRects[0] = BattleHUDDraw::PanelRect(Style->InventoryPosition.X,Style->InventoryPosition.Y,Style->InventorySize.X,Style->InventorySize.Y);
-    RegionRects[1] = BattleHUDDraw::PanelRect(Ref.X-Style->MeterMargin.X-Style->MeterSize.X,Style->MeterMargin.Y,Style->MeterSize.X,Style->MeterSize.Y);
+    const BattleHUDDraw::FMeterLayout MeterLayout(*Style);
+    RegionRects[1] = BattleHUDDraw::PanelRect(Ref.X-Style->MeterMargin.X-Style->MeterSize.X,Style->MeterMargin.Y,Style->MeterSize.X,MeterLayout.BodyTop+MeterLayout.BodyHeight);
     // 상점은 16:9 기준 영역의 여백까지 포함한 실제 뷰포트 하단에 고정한다.
     const FVector2D ViewMin=-DesignOrigin/DesignScale;
     const FVector2D ViewSize=RootSize/DesignScale;
@@ -126,8 +127,9 @@ void UBattleHUDWidget::Layout()
     RegionVisible[2] = IsValid(Unit) && !bResult && !PC->bIsUnitDragging;
     LayoutUnitInfo();
     RegionVisible[4] = !TooltipTitle.IsEmpty();
-    const int32 Lines = BattleHUDDraw::Wrap(TooltipDetail,Style->TooltipWidth-32,BattleHUDDraw::Font(*Style,Style->TooltipFonts.Body)).Num();
-    const float TipHeight=FMath::Min(650.f,FMath::Max(73.f,Style->TooltipFonts.Title+38.f)+19.f+Lines*(Style->TooltipFonts.Body+7.f));
+    const int32 Lines = BattleHUDRichText::Wrap(TooltipDetail,Style->TooltipWidth-32,BattleHUDDraw::Font(*Style,Style->TooltipFonts.Body)).Num();
+    const float TipHeader=FMath::Max(FMath::Clamp(Style->HoverTooltipIconSize,16.f,96.f)+30.f,Style->TooltipFonts.Title+38.f);
+    const float TipHeight=FMath::Min(650.f,TipHeader+19.f+Lines*(Style->TooltipFonts.Body+7.f));
     const bool bReadingTip=RegionVisible[4] && RegionRects[4].ContainsPoint(MouseDesign);
     const float TipX=bReadingTip?RegionRects[4].Left:FMath::Clamp(static_cast<float>(MouseDesign.X+18),12.f,static_cast<float>(Ref.X-Style->TooltipWidth-12));
     const float TipY=bReadingTip?RegionRects[4].Top:FMath::Clamp(static_cast<float>(MouseDesign.Y+18),12.f,FMath::Max(12.f,static_cast<float>(Ref.Y-TipHeight-12)));
@@ -151,6 +153,7 @@ void UBattleHUDWidget::NativeTick(const FGeometry& G,float Delta)
     {
         RefreshSeconds=.15f;
         TArray<FBattleDamageEntry> New=GetWorld()->GetSubsystem<UBattleDamageMeter>()->GetEntries();
+        New.StableSort([](const FBattleDamageEntry& A,const FBattleDamageEntry& B){return A.PhysicalAndMagicTotal()>B.PhysicalAndMagicTotal();});
         const bool bFreeze=bHasMouse && RegionRects[1].ContainsPoint(MouseDesign);
         if (bFreeze && !DamageRows.IsEmpty())
         {
@@ -283,7 +286,7 @@ FReply UBattleHUDWidget::Wheel(EBattleHUDRegion Region,const FPointerEvent& E)
         const int32 Pages=FMath::Max(1,FMath::DivideAndRoundUp(Unique.Num(),Rows));
         InventoryPage=FMath::Clamp(InventoryPage+Step,0,Pages-1);
     }
-    if (Region==EBattleHUDRegion::Meter) MeterScroll=FMath::Clamp(MeterScroll+Step,0,FMath::Max(0,DamageRows.Num()-1));
+    if (Region==EBattleHUDRegion::Meter) MeterScroll=FMath::Clamp(MeterScroll+Step,0,FMath::Max(0,DamageRows.Num()-BattleHUDDraw::FMeterLayout(*Style).VisibleRows()));
     return FReply::Handled();
 }
 void UBattleHUDWidget::Execute(const FBattleHUDHit& Hit)

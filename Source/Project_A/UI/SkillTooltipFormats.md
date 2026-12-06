@@ -1,5 +1,28 @@
 # 스킬 툴팁 문구와 자동 값 포맷
 
+## 값에 색 넣기
+
+`DA_BattleHUDStyle → Style → Tooltip Colors`에서 색을 수정한다. 태그는 숫자 치환 후 적용하며, 태그가 없는 문장은 흰색이다. 스킬·장착 아이템 설명 카드와 일반 호버 툴팁 본문에서 사용할 수 있다. 기존 BP 문구는 자동으로 수정하지 않는다.
+
+| 태그 | DA 항목 | 기본 색 |
+|---|---|---|
+| `<physical>...</>` | Tooltip Physical Color | 주황: 물리 피해·공격력 계수 |
+| `<magic>...</>` | Tooltip Magic Color | 하늘색: 마법 피해·주문력 계수 |
+| `<heal>...</>` | Tooltip Heal Color | 초록: 회복량 |
+| `<shield>...</>` | Tooltip Shield Color | 금색: 보호막량 |
+| `<highlight>...</>` | Tooltip Highlight Color | 노랑: 지속시간·기절·버프·디버프 수치 |
+
+```text
+대상에게 <physical>{PHYSICAL_DAMAGE:0}</>의 물리 피해를 입힙니다.
+공격력 계수: <physical>{AD_RATIO}%</>
+마법 피해: <magic>{MAGIC_DAMAGE:0}</> (주문력 <magic>{AP_RATIO}%</>)
+체력을 <heal>{HEAL:0}</> 회복합니다.
+<shield>{SHIELD:0}</>의 보호막을 <highlight>{DURATION}초</> 동안 부여합니다.
+<highlight>{STUN_SECONDS}초</> 동안 기절시킵니다.
+```
+
+위 예시는 각 효과가 있는 스킬에서 필요한 줄만 사용한다. 색은 자동 추론하지 않으므로 `{DAMAGE}`도 물리 스킬이면 `<physical>{DAMAGE:0}</>`, 마법 스킬이면 `<magic>{DAMAGE:0}</>`로 감싼다. `%`나 `초`까지 같은 색으로 표시하려면 닫는 `</>`를 단위 뒤에 둔다. 태그 이름은 대소문자를 구분하지 않으며 알 수 없거나 닫히지 않은 태그는 원문으로 남는다. 태그는 본문용이며 스킬 이름에는 적용하지 않는다. 색 변경은 저장 후 Play를 다시 시작하면 적용된다.
+
 각 스킬 BP를 열고 **클래스 디폴트 → UI → Description**에 작성한다. 줄바꿈도 그대로 표시한다. 이름과 아이콘은 기존 Display Name / Icon을 사용한다.
 
 직접 문구를 구성할 때 **UI → Tooltip → Append Automatic Tooltip Stats**를 끈다. 켜면 기존 자동 피해량·버프·지속시간 설명이 문구 뒤에 추가된다. **Show Tooltip Header**를 끄면 자동으로 붙는 `액티브 · 마나 60` / `패시브` 줄도 없어진다. 두 옵션은 기존 BP를 보존하기 위해 기본으로 켜져 있다. 기존 BP의 Description과 체크값은 자동 변경하지 않았다.
@@ -59,7 +82,9 @@
 
 | 유닛/스킬 | 직접 읽을 수 있는 주요 변수와 예시 |
 |---|---|
-| 기사 / 마법사 / 궁수 / 무도가 | 아래의 EFFECT0 포맷 사용. 이 스킬들은 Settings → Effects에 수치가 있음 |
+| 기사 | `{OneStarShieldAPRatio:percent}`, `{TwoStarShieldAPRatio:percent}`. `{SHIELD}`와 `{AP_RATIO}`는 현재 성급·AP 기준. 고정 보호막값은 더하지 않음 |
+| 마법사 | `{OneStarDamageAPRatio:percent}`, `{TwoStarDamageAPRatio:percent}`. `{DAMAGE}`와 `{AP_RATIO}`는 현재 성급·AP 기준. 고정 피해는 더하지 않음 |
+| 궁수 / 무도가 | 아래의 EFFECT0 포맷 사용. Settings → Effects의 수치를 읽음 |
 | 견습 용사 내려찍기 | `{AttackDamageRatio:percent}`, `{EvolvedAttackDamageRatio:percent}`, `{HealthDamageHealRatio:percent}`. `{AD_RATIO}`와 `{DAMAGE}`는 현재 진화 여부를 반영 |
 | 용사의 성장 | `{TotalParticipations}`, `{RequiredParticipations}`, `{bEvolved}` |
 | 도적 / 그림자 무희 | `{AttackDamageRatio:percent}`, `{VanishSeconds}`, `{ArrivalAttackSeconds}` |
@@ -76,6 +101,7 @@
 | 비숍 | `{AttackDamageBonus:percent}`, `{AbilityPowerBonus:percent}`, `{AttackSpeedBonus:percent}`, `{DurationSeconds}` |
 | 원소술사 | `{FrostOneStarAPRatio:percent}`, `{FrostTwoStarAPRatio:percent}`, `{FrostAttackSpeedSlow:percent}`, `{FrostSlowSeconds}`, `{FireOneStarAPRatio:percent}`, `{FireTwoStarAPRatio:percent}`, `{MeteorDelay}` |
 | 적 근접 스플래시 | `{SplashAttackDamageRatio:percent}` |
+| AP 평타 전환 | `{OneStarAPRatio:percent}`, `{TwoStarAPRatio:percent}`. `{DAMAGE}`와 `{AP_RATIO}`는 현재 성급·AP를 반영한 마법 평타 피해와 계수 |
 | 공통 시전 설정 | `{WindupSeconds}`, `{CastingSeconds}`, `{RecoverySeconds}`. 실제 사용 여부는 별도 타이밍/몽타주 옵션에 따름 |
 
 `At100AP` 변수는 **AP 100일 때의 수치**다. 예를 들어 300이면 AP 1당 3, 즉 300% AP다. 원본 필드에 :percent를 붙이면 30000%가 되므로, 보통 `{AP_RATIO}%`를 사용한다.
@@ -150,11 +176,16 @@
 ```
 
 원소술사:
+Display Name 예시: `원소의 순환`. 두 주문을 한 설명 카드에 함께 표시한다. `Show Tooltip Header`와 `Append Automatic Tooltip Stats`를 끄고, 본문에 각 주문의 마나를 직접 표시한다. 실제 최대 마나는 다음 사용할 주문에 따라 바뀌는 기존 규칙을 유지한다.
 ```text
-얼음창: {FROST_DAMAGE:0} 마법 피해 (주문력 {FROST_AP_RATIO}%)
-공격 속도 {FrostAttackSpeedSlow:percent} 감소 · {FrostSlowSeconds}초
-운석: {FIRE_DAMAGE:0} 마법 피해 (주문력 {FIRE_AP_RATIO}%)
-낙하 대기: {MeteorDelay}초
+얼음창과 유성을 번갈아 사용합니다.
+
+얼음창 · 마나 {FrostMaxMana:0}
+대상에게 얼음창을 던져 <magic>{FROST_DAMAGE:0} (주문력의 {FROST_AP_RATIO}%)</>의 마법 피해를 입히고, <highlight>{FrostSlowSeconds}초</> 동안 공격 속도를 <highlight>{FrostAttackSpeedSlow:percent}</> 감소시킵니다.
+
+유성 · 마나 {FireMaxMana:0}
+가장 많은 적을 맞힐 수 있는 위치에 유성을 떨어뜨려 중앙의 적에게 <magic>{FIRE_DAMAGE:0} (주문력의 {FIRE_AP_RATIO}%)</>의 마법 피해를 입힙니다.
+중앙에서 1칸 거리의 적은 중앙 피해의 <magic>{MeteorInnerScale:percent}</>, 2칸 거리의 적은 <magic>{MeteorOuterScale:percent}</>를 받습니다.
 ```
 
 적 근접 스플래시:

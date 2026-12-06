@@ -19,6 +19,7 @@
 #include "../Skills/PriestHealingLightSkill.h"
 #include "../Skills/ElementalistSkill.h"
 #include "../UI/SkillTooltipFormatter.h"
+#include "../UI/BattleHUDDraw.h"
 #include "../Shop/ShopTransactionManager.h"
 #include "../Shop/ShopManager.h"
 #include "../Shop/RosterManager.h"
@@ -174,6 +175,7 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
         auto* Target=FWidgetRenderer::CreateTargetFor(Size,TF_Bilinear,false);
         auto Window=SNew(SVirtualWindow).Size(Size);Window->SetContent(Widget);FHittestGrid Grid;
         FBattleDamageEntry Example;Example.Label=FText::FromString(TEXT("기사"));Example.Physical=400;Example.Magical=100;Example.TrueDamage=50;HUD->DamageRows={Example};
+        for(int32 I=1;I<6;++I){auto Row=Example;Row.EntryId=I;Row.Physical=400-I*40;HUD->DamageRows.Add(Row);}
         const auto Draw=[&](const TCHAR* Filename)
         {
             HUD->Layout();HUD->RegionVisible[1]=true;HUD->Panels[1]->SetVisibility(ESlateVisibility::Visible);
@@ -188,6 +190,13 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
             TestTrue(TEXT("Localized title actually renders visible glyphs"),WhitePixels>20);
         };
         Draw(TEXT("NativePanels.png"));
+        TestEqual(TEXT("Six damage entries visible without scrolling"),HUD->Hits.FilterByPredicate([](const auto& Hit){return Hit.Action==EBattleHUDAction::Damage;}).Num(),6);
+        for(const auto& Hit:HUD->Hits)if(Hit.Action==EBattleHUDAction::Damage)
+            TestFalse(TEXT("Damage details show no true-damage category"),Hit.Detail.Contains(TEXT("고정")));
+        if(const auto* First=HUD->Hits.FindByPredicate([](const auto& Hit){return Hit.Key==TEXT("Damage.0");}))
+            TestTrue(TEXT("Displayed damage sum excludes hidden true damage"),First->Detail.Contains(TEXT("총 피해량  500")));
+        for(const auto& Hit:HUD->Hits)if(Hit.Action==EBattleHUDAction::Damage)
+            TestTrue(TEXT("Visible damage row fits within meter"),Hit.Rect.Bottom<=HUD->RegionRects[1].Bottom-HUD->RegionRects[1].Top);
         HUD->SetAudioSettingsOpen(true);Draw(TEXT("NativeAudioSettings.png"));
         TestTrue(TEXT("Audio settings use the unified HUD"),HUD->RegionVisible[6]);
         HUD->SetAudioSettingsOpen(false);
@@ -207,6 +216,9 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
             TestEqual(TEXT("Repaint between press and release cannot buy replacement offer"),Manager->Roster->GetUnits().Num(),CountBefore);
         }
         HUD->TooltipTitle=TEXT("방패 들기");HUD->TooltipDetail=BattleUIData::SkillText(Unit,Unit->GetEquippedSkills()[0]);HUD->MouseDesign=FVector2D(1100,450);Draw(TEXT("NativeSkillTooltip.png"));
+        HUD->TooltipTitle=TEXT("색상 툴팁");
+        HUD->TooltipDetail=TEXT("물리 피해 <physical>150 (공격력 180%)</>\n마법 피해 <magic>250 (주문력 200%)</>\n회복 <heal>120</> · 보호막 <shield>300</>\n기절 <highlight>1.5초</>");
+        Draw(TEXT("NativeColoredTooltip.png"));
         HUD->TooltipTitle.Reset();PC->bIsUnitDragging=true;Draw(TEXT("NativeSaleBlocked.png"));PC->bIsUnitDragging=false;
         Mode->Match.Phase=EShopPhase::RewardSelection;Mode->Match.bRoundCleared=true;
         if(TestTrue(TEXT("Open real reward selection"),Manager->OpenRewards()))
@@ -358,6 +370,14 @@ bool FUnitInfoHoverLayoutTest::RunTest(const FString& Parameters)
         TestEqual(TEXT("Independent editor body size applies without forced minimum"),Card.BodyFontSize,Card.bSkill?12.f:9.f);
         TestTrue(TEXT("Configured text still fits its panel"),Card.Rect.Bottom+HUD->RegionRects[2].Top<HUD->RegionRects[3].Top);
     }
+    HUD->Style->SkillDescriptionIconSize=64;HUD->Style->UnitInfoSkillIconSize=72;HUD->Layout();
+    for(const auto& Card:HUD->UnitDetailCards)
+    {
+        TestEqual(TEXT("Skill description icon setting leaves item icons unchanged"),Card.IconSize,Card.bSkill?64.f:32.f);
+        TestTrue(TEXT("Description divider stays below enlarged icon"),Card.HeaderHeight>=Card.Padding.Top+Card.IconSize);
+    }
+    // 여백 자체의 높이 증가는 생략 처리가 필요 없는 너비에서 검증한다.
+    HUD->Style->UnitDetailWidth=500;HUD->Layout();
     TArray<float> Heights;
     for(const auto& Card:HUD->UnitDetailCards)Heights.Add(Card.Rect.Bottom-Card.Rect.Top);
     HUD->Style->DescriptionPadding.Bottom+=8.f;
@@ -399,7 +419,7 @@ bool FSkillTooltipTemplateTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Legacy automatic values remain available"),BattleUIData::SkillText(Unit,Splash).Contains(TEXT("양옆 각각 물리 피해")));
     Splash->SplashAttackDamageRatio=.75f;
     TestEqual(TEXT("Editing coefficient updates tooltip without editing prose"),Format(Splash,TEXT("{DAMAGE} ({AD_RATIO}%)")),FString(TEXT("75 (75%)")));
-    auto* Generic=NewObject<UMageFireballSkill>(Unit);Generic->OwnerUnit=Unit;Generic->Settings.Effects.Reset();
+    auto* Generic=NewObject<UArcherRapidFireSkill>(Unit);Generic->OwnerUnit=Unit;Generic->Settings.Effects.Reset();
     FUnitSkillEffect Damage;Damage.Kind=EUnitEffectKind::Damage;Damage.BaseValue=50;Damage.TwoStarBaseValue=70;
     Damage.AttackDamageRatio=1.5f;Damage.AbilityPowerRatio=.5f;Generic->Settings.Effects.Add(Damage);Generic->Settings.CastSeconds=.25f;
     FUnitSkillEffect Buff;Buff.Kind=EUnitEffectKind::Modifier;Buff.Duration=4;Buff.bOverrideModifierAtTwoStars=true;
@@ -416,6 +436,32 @@ bool FSkillTooltipTemplateTest::RunTest(const FString& Parameters)
     auto* Element=NewObject<UElementalistSkill>(Unit);Element->OwnerUnit=Unit;Element->Settings=Element->BuildSettings();
     TestEqual(TEXT("Both elemental forms can be described at once"),Format(Element,TEXT("{FROST_DAMAGE};{FIRE_DAMAGE};{FROST_AP_RATIO};{FIRE_AP_RATIO}")),FString(TEXT("600;900;300;450")));
     TestTrue(TEXT("Tooltip does not switch elemental form"),Element->GetForm()==EElementalForm::Frost);
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSkillTooltipColorTest,"ProjectA.UI.SkillTooltipColors",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FSkillTooltipColorTest::RunTest(const FString& Parameters)
+{
+    using namespace BattleHUDRichText;
+    const auto Runs=Parse(TEXT("피해 <physical>150 <highlight>2초</> 180%</> 끝"));
+    if(!TestEqual(TEXT("Nested colors split into visible runs"),Runs.Num(),5))return false;
+    TestTrue(TEXT("Damage uses physical tone"),Runs[1].Tone==ETone::Physical);
+    TestTrue(TEXT("Nested highlight uses its own tone"),Runs[2].Tone==ETone::Highlight);
+    TestTrue(TEXT("Closing nested tone restores parent"),Runs[3].Tone==ETone::Physical);
+    TestTrue(TEXT("Closing tag restores normal text"),Runs[4].Tone==ETone::Normal);
+    const FString Unknown=TEXT("<unknown>123</> <magic>unclosed");
+    FLine UnknownLine;UnknownLine.Runs=Parse(Unknown);
+    TestEqual(TEXT("Unknown or unclosed markup remains readable"),UnknownLine.PlainText(),Unknown);
+    auto* Style=NewObject<UBattleHUDStyle>();
+    Style->TooltipPhysicalColor=FLinearColor(.1f,.2f,.3f,1.f);
+    TestTrue(TEXT("Custom DA color applies to physical text"),Color(ETone::Physical,*Style).Equals(Style->TooltipPhysicalColor));
+    TestTrue(TEXT("Untagged text stays white"),Color(ETone::Normal,*Style).Equals(FLinearColor::White));
+    const auto Font=BattleHUDDraw::Font(*Style,15);
+    const auto Plain=BattleHUDDraw::Wrap(TEXT("피해량 150과 마법 피해량 200\n지속시간 3초"),100,Font);
+    const auto Rich=BattleHUDRichText::Wrap(TEXT("피해량 <physical>150</>과 마법 피해량 <magic>200</>\n지속시간 <highlight>3초</>"),100,Font);
+    if(TestEqual(TEXT("Color tags do not consume wrapping width"),Rich.Num(),Plain.Num()))
+        for(int32 I=0;I<Plain.Num();++I)TestEqual(TEXT("Visible line breaks match untagged text"),Rich[I].PlainText(),Plain[I]);
+    for(const auto& Line:Rich)for(const auto& Run:Line.Runs)
+        TestFalse(TEXT("Recognized tags are never rendered as glyphs"),Run.Text.Contains(TEXT("<")));
     return true;
 }
 #endif

@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "BattleDamageMeter.h"
+#include "BattleHUDRichText.h"
 #include "BattleHUDWidget.generated.h"
 
 class UBattleHUDStyle;
@@ -33,11 +34,11 @@ struct FBattleHUDHit
 struct FBattleUnitDetailCard
 {
     bool bSkill=false;
-    float TitleFontSize=17.f,BodyFontSize=15.f,HeaderHeight=50.f;
+    float TitleFontSize=17.f,BodyFontSize=15.f,HeaderHeight=50.f,IconSize=32.f;
     FMargin Padding;
     FString Title, Body;
     UTexture2D* Icon=nullptr;
-    TArray<FString> Lines;
+    TArray<BattleHUDRichText::FLine> Lines;
     FSlateRect Rect;
 };
 

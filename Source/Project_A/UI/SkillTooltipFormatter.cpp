@@ -4,6 +4,7 @@
 #include "../Skills/UnitSkill.h"
 #include "../Skills/HeroGrowthPassiveSkill.h"
 #include "../Skills/ElementalistSkill.h"
+#include "../Skills/BasicAttackAPConversionSkill.h"
 #include "UObject/UnrealType.h"
 
 namespace
@@ -155,6 +156,23 @@ namespace
             Add(TEXT("FROST_AP_RATIO"),FrostRatio*100.);Add(TEXT("FIRE_AP_RATIO"),FireRatio*100.);
             const double Current=S->GetForm()==EElementalForm::Fire?FireRatio:FrostRatio;
             Add(TEXT("DAMAGE"),AP*Current);Add(TEXT("MAGIC_DAMAGE"),AP*Current);Add(TEXT("AP_RATIO"),Current*100.);Add(TEXT("AD_RATIO"),0);Add(TEXT("BASE"),0);
+        }
+        const auto APOnly=[&](EUnitEffectKind Kind,double Ratio)
+        {
+            int32 Count=0;
+            for(int32 I=0;I<Skill->Settings.Effects.Num();++I)if(Skill->Settings.Effects[I].Kind==Kind)
+            {
+                ++Count;N.Add(FString::Printf(TEXT("EFFECT%d.AP_RATIO"),I),Ratio*100.);
+                N.Add(FString::Printf(TEXT("EFFECT%d.AD_RATIO"),I),0);N.Add(FString::Printf(TEXT("EFFECT%d.BASE"),I),0);
+            }
+            if(Count){Add(TEXT("BASE"),0);Add(TEXT("AD_RATIO"),0);Add(TEXT("AP_RATIO"),Ratio*100.*Count);}
+        };
+        if(const auto* Knight=Cast<UKnightShieldSkill>(Skill))APOnly(EUnitEffectKind::Shield,Knight->GetShieldAPRatio());
+        if(const auto* Mage=Cast<UMageFireballSkill>(Skill))APOnly(EUnitEffectKind::Damage,Mage->GetDamageAPRatio());
+        if(const auto* OnHit=Cast<UBasicAttackAPConversionSkill>(Skill))
+        {
+            Add(TEXT("AP_RATIO"),OnHit->GetBasicAttackAPRatio()*100.);
+            Add(TEXT("EFFECT0.AP_RATIO"),OnHit->GetBasicAttackAPRatio()*100.);
         }
         return N;
     }

@@ -109,7 +109,26 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
             Icon=Def?Def->Portrait.Get():nullptr;Sub=FString::Printf(TEXT("%d 골드"),Offer.Cost);
         }
         const FString Key=(Reward?TEXT("Reward."):TEXT("Buy."))+FString::FromInt(I);
-        P.Box(PanelRect(X,Y,CW,CH),Style->Card,8,HoverKey==Key?Style->Accent:Style->Outline);
+        FLinearColor CardBorder=HoverKey==Key?Style->Accent:Style->Outline;
+        float BorderWidth=1.5f;
+        // 가격 할인 여부와 무관하게 유닛 정의의 코스트로 카드 색을 정한다.
+        if(!Reward&&Valid)
+        {
+            const auto* Def=FindDefinition(Offers[I].UnitId);
+            const int32 UnitCost=Def?Def->Cost:Offers[I].Cost;
+            switch(UnitCost)
+            {
+            case 1:CardBorder=Style->Cost1Border;break;
+            case 2:CardBorder=Style->Cost2Border;break;
+            case 3:CardBorder=Style->Cost3Border;break;
+            case 4:CardBorder=Style->Cost4Border;break;
+            case 5:CardBorder=Style->Cost5Border;break;
+            default:break;
+            }
+            if(HoverKey==Key)CardBorder=FMath::Lerp(CardBorder,FLinearColor::White,FMath::Clamp(Style->ShopCostHoverHighlight,0.f,1.f));
+            BorderWidth=FMath::Clamp(Style->ShopCostBorderWidth,1.f,8.f);
+        }
+        P.Box(PanelRect(X,Y,CW,CH),Style->Card,8,CardBorder,BorderWidth);
         if(!Valid){P.Text(TEXT("비어 있음"),X+CW*.3f,Y+CH*.45f,Style->ShopFonts.Empty,Muted);continue;}
         const float Pic=FMath::Min(CH-22,CW*.46f);
         P.Icon(Icon?Icon:(ItemCard?Style->DefaultItemIcon.Get():Style->DefaultUnitPortrait.Get()),PanelRect(X+10,Y+11,Pic,Pic),Label,Style->Outline);
@@ -131,10 +150,11 @@ int32 UBattleHUDWidget::PaintTooltip(const FGeometry& G,FSlateWindowElementList&
     using namespace BattleHUDDraw;
     FPainter P{G,E,L,DesignScale,*Style};const auto& R=RegionRects[4];
     P.Box(PanelRect(0,0,R.Right-R.Left,R.Bottom-R.Top),Style->Background,10,Style->Outline);
-    P.Icon(TooltipIcon,PanelRect(15,15,45,45),TooltipTitle,Style->Hover);P.Text(TooltipTitle,72,23,Style->TooltipFonts.Title,Style->Accent);
-    const float Header=FMath::Max(73.f,Style->TooltipFonts.Title+38.f);
+    const float IconSize=FMath::Clamp(Style->HoverTooltipIconSize,16.f,96.f);
+    P.Icon(TooltipIcon,PanelRect(15,15,IconSize,IconSize),TooltipTitle,Style->Hover);P.Text(TooltipTitle,27+IconSize,15+FMath::Max(0.f,(IconSize-Style->TooltipFonts.Title)*.5f),Style->TooltipFonts.Title,Style->Accent);
+    const float Header=FMath::Max(IconSize+30.f,Style->TooltipFonts.Title+38.f);
     P.Box(PanelRect(16,Header,Style->TooltipWidth-32,1),Style->Outline,0);
-    const auto Lines=Wrap(TooltipDetail,Style->TooltipWidth-32,Font(*Style,Style->TooltipFonts.Body));
-    float Y=Header+12.f;for(const auto& Line:Lines){if(Y+Style->TooltipFonts.Body+4.f>R.Bottom-R.Top)break;P.Text(Line,16,Y,Style->TooltipFonts.Body);Y+=Style->TooltipFonts.Body+7.f;}
+    const auto Lines=BattleHUDRichText::Wrap(TooltipDetail,Style->TooltipWidth-32,Font(*Style,Style->TooltipFonts.Body));
+    float Y=Header+12.f;for(const auto& Line:Lines){if(Y+Style->TooltipFonts.Body+4.f>R.Bottom-R.Top)break;P.RichLine(Line,16,Y,Style->TooltipFonts.Body);Y+=Style->TooltipFonts.Body+7.f;}
     return P.Layer;
 }

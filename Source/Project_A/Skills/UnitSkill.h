@@ -164,6 +164,11 @@ class PROJECT_A_API UKnightShieldSkill : public UUnitActiveSkill
     GENERATED_BODY()
 public:
     UKnightShieldSkill();
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Knight Shield", meta=(ClampMin="0",ToolTip="1성 보호막의 주문력 계수. 1.5 = 주문력의 150%.")) float OneStarShieldAPRatio = .3f;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Knight Shield", meta=(ClampMin="0",ToolTip="2성 보호막의 주문력 계수. 추가 성급 배율 없이 이 값만 사용한다.")) float TwoStarShieldAPRatio = .54f;
+    float GetShieldAPRatio() const;
+    virtual FUnitSkillDefinition BuildSettings() const override;
+    virtual void CustomizeEffectValues(TArray<float>& Values) const override;
     virtual void ApplyImpact_Implementation(const FUnitSkillDefinition& Config, ABattleUnitBase* Target, const TArray<float>& Values, const FUnitDamageRequest& Context) override;
 };
 UCLASS(Blueprintable)
@@ -172,6 +177,11 @@ class PROJECT_A_API UMageFireballSkill : public UUnitActiveSkill
     GENERATED_BODY()
 public:
     UMageFireballSkill();
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Fireball|Damage", meta=(ClampMin="0",ToolTip="1성 화염구의 주문력 계수. 1.8 = 주문력의 180%.")) float OneStarDamageAPRatio = 1.f;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Fireball|Damage", meta=(ClampMin="0",ToolTip="2성 화염구의 주문력 계수. 추가 성급 배율 없이 이 값만 사용한다.")) float TwoStarDamageAPRatio = 3.24f;
+    float GetDamageAPRatio() const;
+    virtual FUnitSkillDefinition BuildSettings() const override;
+    virtual void CustomizeEffectValues(TArray<float>& Values) const override;
     virtual void ApplyImpact_Implementation(const FUnitSkillDefinition& Config, ABattleUnitBase* Target, const TArray<float>& Values, const FUnitDamageRequest& Context) override;
 };
 UCLASS(Blueprintable)

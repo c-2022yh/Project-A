@@ -9,6 +9,9 @@
 #include "Engine/DataTable.h"
 #include "Sound/SoundWave.h"
 #include "../Skills/IronwallGuardSkill.h"
+#include "../Skills/BasicAttackAPConversionSkill.h"
+#include "../UI/BattleUIData.h"
+#include "../UI/SkillTooltipFormatter.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Materials/Material.h"
@@ -31,12 +34,13 @@ namespace SkillPresentationTests
             Table = NewObject<UDataTable>(World); Table->RowStruct = FUnitDefinition::StaticStruct();
         }
         ~FFixture() { World->BeginTearingDown(); GEngine->DestroyWorldContext(World); World->DestroyWorld(false); }
-        ABattleUnitBase* Spawn(int32 Q, EBattleTeam Team, TSubclassOf<UUnitSkillBase> Skill = nullptr)
+        ABattleUnitBase* Spawn(int32 Q, EBattleTeam Team, TSubclassOf<UUnitSkillBase> Skill = nullptr, TSubclassOf<UUnitSkillBase> ExtraSkill = nullptr)
         {
             FUnitDefinition Data; Data.BaseStats.MaxHealth = 1000.f; Data.BaseStats.AttackDamage = 10.f;
             Data.BaseStats.AbilityPower = 100.f; Data.BaseStats.CriticalChance = 0.f;
             Data.BaseStats.MovementSpeed = 0.f; Data.BaseStats.MaxMana = 50.f;
             if (Skill) Data.SkillClasses.Add(Skill);
+            if (ExtraSkill) Data.SkillClasses.Add(ExtraSkill);
             const FName Name(*FString::Printf(TEXT("Unit%d"), ++Sequence)); Table->AddRow(Name, Data);
             ABattleUnitBase* Unit = World->SpawnActor<ABattleUnitBase>();
             FDataTableRowHandle Handle; Handle.DataTable = Table; Handle.RowName = Name; FString Error;
@@ -257,6 +261,14 @@ bool FCommonStatusIconsTest::RunTest(const FString& Parameters)
     ABattleUnitBase* A = F.Spawn(0, EBattleTeam::Player);
     ABattleUnitBase* B = F.Spawn(1, EBattleTeam::Enemy, UKnightShieldSkill::StaticClass());
     if (!A || !B) return false;
+    A->Tick(.01f);
+    const FVector ArmorOffset=A->ArmorBreakIcon->GetComponentLocation()-A->GetActorLocation();
+    const FVector MROffset=A->MagicResistBreakIcon->GetComponentLocation()-A->GetActorLocation();
+    A->SetActorRotation(FRotator(0,180,0));A->Tick(.01f);
+    TestTrue(TEXT("Turning unit preserves armor icon side"),(A->ArmorBreakIcon->GetComponentLocation()-A->GetActorLocation()).Equals(ArmorOffset,.01f));
+    TestTrue(TEXT("Turning unit preserves MR icon side"),(A->MagicResistBreakIcon->GetComponentLocation()-A->GetActorLocation()).Equals(MROffset,.01f));
+    A->SetActorLocation(FVector(100,200,0));A->Tick(.01f);
+    TestTrue(TEXT("World-facing icons still follow moving unit"),(A->ArmorBreakIcon->GetComponentLocation()-A->GetActorLocation()).Equals(ArmorOffset,.01f));
     A->StartCombat(); B->StartCombat();
     FUnitStatModifier Armor; Armor.ArmorReduction = 0.3f;
     A->AddModifier(TEXT("Armor1"), Armor, 0.2f);
@@ -284,6 +296,88 @@ bool FCommonStatusIconsTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Death hides armor and stun immediately"), A->ArmorBreakIcon->bHiddenInGame && A->StunEffect->bHiddenInGame);
     B->AddModifier(TEXT("Round"), MR, 5.f); B->StopCombat();
     TestTrue(TEXT("Round stop hides MR icon"), B->MagicResistBreakIcon->bHiddenInGame);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBasicAttackAPConversionTest,"ProjectA.Unit.APAttack.BasicAttackDeliveryAndStars",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FBasicAttackAPConversionTest::RunTest(const FString& Parameters)
+{
+    using namespace SkillPresentationTests;
+    for(const auto Delivery:{EUnitAttackDelivery::Melee,EUnitAttackDelivery::Instant,EUnitAttackDelivery::Projectile})
+        for(int32 Stars:{1,2})
+        {
+            FFixture F;auto* A=F.Spawn(0,EBattleTeam::Player,UBasicAttackAPConversionSkill::StaticClass(),UKnightShieldSkill::StaticClass());
+            auto* B=F.Spawn(1,EBattleTeam::Enemy);if(!A||!B)return false;
+            A->SetCombatRoster({A,B});B->SetCombatRoster({A,B});A->StartCombat();B->StartCombat();
+            A->StarLevel=Stars;A->CurrentTarget=B;A->Definition.BasicAttack.Delivery=Delivery;
+            A->Definition.BasicAttack.bUseAnimNotify=true;A->Definition.BasicAttack.ProjectileSpeed=1000.f;
+            A->FinalStats.AttackDamage=0.f;A->FinalStats.CriticalChance=1.f;A->FinalStats.CriticalMultiplier=2.f;
+            B->FinalStats.Armor=0;B->FinalStats.MagicResistance=100.f;
+            auto* Skill=CastChecked<UBasicAttackAPConversionSkill>(A->GetEquippedSkills()[0]);
+            const float Before=B->CurrentHP,AP=A->FinalStats.AbilityPower;
+            const float Expected=AP*(Stars==2?.9f:.5f)*2.f*.5f;
+            TestTrue(TEXT("Start AP-converted attack even with zero AD"),A->TryBasicAttack());
+            const int32 Id=A->ActiveActionId;TestTrue(TEXT("Commit hit"),A->CommitAttackHit(Id));
+            if(Delivery==EUnitAttackDelivery::Projectile)
+            {
+                TestEqual(TEXT("AP projectile does not damage before arrival"),B->CurrentHP,Before);
+                A->FinalStats.AbilityPower=AP*10.f;
+                A->Tick(.25f);
+            }
+            TestTrue(TEXT("Single AP magic attack uses star coefficient, MR and original critical roll"),FMath::IsNearlyEqual(Before-B->CurrentHP,Expected,.01f));
+            TestEqual(TEXT("Converted attack grants exactly one basic-hit mana reward"),A->CurrentMana,10.f);
+            TestEqual(TEXT("Conversion does not execute a separate triggered damage effect"),Skill->Counter,0);
+            TestFalse(TEXT("Duplicate notify cannot repeat the hit"),A->CommitAttackHit(Id));
+            TestTrue(TEXT("Duplicate notify does not repeat converted damage"),FMath::IsNearlyEqual(Before-B->CurrentHP,Expected,.01f));
+            const FString Tooltip=BattleUIData::SkillText(A,Skill);
+            TestTrue(TEXT("Tooltip resolves actual star AP coefficient"),Tooltip.Contains(Stars==2?TEXT("90%"):TEXT("50%")));
+            TestFalse(TEXT("Tooltip damage format is resolved"),Tooltip.Contains(TEXT("{DAMAGE")));
+        }
+    FFixture F;auto* A=F.Spawn(0,EBattleTeam::Player,UBasicAttackAPConversionSkill::StaticClass());
+    auto* B=F.Spawn(1,EBattleTeam::Enemy);auto* Other=F.Spawn(2,EBattleTeam::Enemy);if(!A||!B||!Other)return false;
+    A->SetCombatRoster({A,B,Other});B->SetCombatRoster({A,B,Other});Other->SetCombatRoster({A,B,Other});
+    A->StartCombat();B->StartCombat();Other->StartCombat();A->CurrentTarget=B;B->CurrentHP=1.f;
+    TestTrue(TEXT("Start lethal primary hit"),A->TryBasicAttack());TestTrue(TEXT("Primary kills target"),A->CommitAttackHit(A->ActiveActionId));
+    TestFalse(TEXT("Primary target is dead"),B->IsAlive());TestEqual(TEXT("Converted attack never jumps to another enemy"),Other->CurrentHP,1000.f);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCost1APOnlyTest,"ProjectA.Unit.Cost1.APOnlyShieldAndFireball",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FCost1APOnlyTest::RunTest(const FString& Parameters)
+{
+    using namespace SkillPresentationTests;
+    for(bool IsShield:{true,false})
+    {
+        FFixture F;
+        const TSubclassOf<UUnitSkillBase> Class=IsShield?UKnightShieldSkill::StaticClass():UMageFireballSkill::StaticClass();
+        auto* A=F.Spawn(0,EBattleTeam::Player,Class);auto* B=F.Spawn(1,EBattleTeam::Enemy);if(!A||!B)return false;
+        A->SetCombatRoster({A,B});B->SetCombatRoster({A,B});A->StartCombat();B->StartCombat();
+        auto* Skill=A->GetEquippedSkills()[0];
+        if(auto* Knight=Cast<UKnightShieldSkill>(Skill)){Knight->OneStarShieldAPRatio=1.2f;Knight->TwoStarShieldAPRatio=2.16f;}
+        if(auto* Mage=Cast<UMageFireballSkill>(Skill)){Mage->OneStarDamageAPRatio=1.8f;Mage->TwoStarDamageAPRatio=3.24f;}
+        // 저장된 BP의 예전 고정 피해·AD 계수가 남아도 새 계산에 섞이지 않는다.
+        Skill->Settings.Effects[0].BaseValue=999;Skill->Settings.Effects[0].TwoStarBaseValue=777;Skill->Settings.Effects[0].AttackDamageRatio=9;
+        Skill->Settings=Skill->BuildSettings();
+        for(int32 Star:{1,2})for(float AP:{0.f,50.f,100.f,200.f})
+        {
+            A->StarLevel=Star;A->FinalStats.AbilityPower=AP;A->FinalStats.AttackDamage=999;
+            const float Ratio=IsShield?(Star==2?2.16f:1.2f):(Star==2?3.24f:1.8f);
+            const auto Values=A->GetSkillDisplayValues(Skill);
+            TestTrue(TEXT("Effect uses only current AP and explicit star ratio"),Values.Num()==1&&FMath::IsNearlyEqual(Values[0],AP*Ratio,.001f));
+            const FString Template=IsShield?TEXT("{SHIELD:0}"):TEXT("{DAMAGE:0}");
+            TestEqual(TEXT("Tooltip amount agrees with actual effect"),SkillTooltipFormatter::Format(A,Skill,Template),FString::Printf(TEXT("%.0f"),AP*Ratio));
+            TestEqual(TEXT("Tooltip never retains legacy base damage"),SkillTooltipFormatter::Format(A,Skill,TEXT("{BASE};{AD_RATIO}")),FString(TEXT("0;0")));
+            TestEqual(TEXT("Tooltip AP percent follows current star"),SkillTooltipFormatter::Format(A,Skill,TEXT("{AP_RATIO:0}")),FString::Printf(TEXT("%.0f"),Ratio*100.f));
+        }
+        A->FinalStats.AbilityPower=100;const auto Values=A->GetSkillDisplayValues(Skill);
+        FUnitDamageRequest Context;Context.Attacker=A;Context.Source=EUnitDamageSource::Skill;
+        B->FinalStats.Armor=999;B->FinalStats.MagicResistance=100;
+        Skill->ApplyImpact(Skill->Settings,IsShield?A:B,Values,Context);
+        if(IsShield)TestTrue(TEXT("Knight applies AP-only shield"),FMath::IsNearlyEqual(A->CurrentShield,216.f,.001f));
+        else TestTrue(TEXT("Fireball deals AP-only magical damage through MR"),FMath::IsNearlyEqual(B->CurrentHP,838.f,.001f));
+    }
     return true;
 }
 

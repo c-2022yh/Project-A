@@ -1066,6 +1066,7 @@ bool FMageCastRetargetTest::RunTest(const FString& Parameters)
         Skill->Settings.CastRange=1;Skill->Settings.AreaRadius=0;Skill->Settings.ProjectileSpeed=1000000.f;
         const TArray<ABattleUnitBase*> Roster={Mage,First,Next};
         for(auto* Unit:Roster){Unit->SetCombatRoster(Roster);Unit->StartCombat();}
+        Mage->FinalStats.AbilityPower=100.f; // 화염구는 AP 전용 계산이므로 재탐색 검사에도 주문력을 명시한다.
         Mage->CurrentTarget=First;Mage->GainMana(80.f);
         if(!TestTrue(TEXT("Mage starts casting"),Mage->TryCastSkill()))return false;
         const int32 CastId=Mage->ActiveActionId;Mage->Tick(.2f);

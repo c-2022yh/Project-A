@@ -4,6 +4,8 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/BillboardComponent.h"
 #include "NiagaraComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "GameFramework/PlayerController.h"
 
 namespace UnitStatusPresentation
 {
@@ -34,6 +36,21 @@ bool ABattleUnitBase::HasMagicResistBreak() const
 
 void ABattleUnitBase::RefreshStatusPresentation()
 {
+    if (StatusVisualRoot)
+    {
+        // 위치·크기는 BP 설정을 유지하고, 아이콘의 좌우 축만 유닛 회전에서 분리한다.
+        FVector ScreenRight = FVector::ForwardVector;
+        if (const APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+        {
+            FVector ViewLocation; FRotator ViewRotation;
+            PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+            ScreenRight = FRotationMatrix(ViewRotation).GetUnitAxis(EAxis::Y);
+            ScreenRight.Z = 0.f;
+            if (!ScreenRight.Normalize()) ScreenRight = FVector::ForwardVector;
+        }
+        StatusVisualRoot->SetAbsolute(false, true, false);
+        StatusVisualRoot->SetWorldRotation(FRotationMatrix::MakeFromXZ(ScreenRight, FVector::UpVector).Rotator());
+    }
     if (ArmorBreakIcon) ArmorBreakIcon->SetHiddenInGame(!HasArmorBreak());
     if (MagicResistBreakIcon) MagicResistBreakIcon->SetHiddenInGame(!HasMagicResistBreak());
     const bool bStunned = bInCombat && IsAlive() && IsStunned();

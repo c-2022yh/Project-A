@@ -94,8 +94,37 @@ UKnightShieldSkill::UKnightShieldSkill()
 {
     Settings.SkillId = TEXT("KnightShield"); Settings.Target = EUnitSkillTarget::Self;
     FUnitSkillEffect Effect; Effect.EffectId = TEXT("KnightShieldEffect"); Effect.Kind = EUnitEffectKind::Shield;
-    Effect.bApplyToSelf = true; Effect.BaseValue = 30.f; Effect.Duration = 3.f; Settings.Effects.Add(Effect);
+    Effect.bApplyToSelf = true; Effect.AbilityPowerRatio = OneStarShieldAPRatio; Effect.TwoStarBaseValue = 0.f; Effect.Duration = 3.f; Settings.Effects.Add(Effect);
 }
+namespace
+{
+    FUnitSkillDefinition APOnlySettings(FUnitSkillDefinition Config,EUnitEffectKind Kind,float Ratio)
+    {
+        for(auto& Effect:Config.Effects)if(Effect.Kind==Kind)
+        {
+            Effect.BaseValue=0.f;Effect.TwoStarBaseValue=0.f;Effect.AttackDamageRatio=0.f;
+            Effect.AbilityPowerRatio=FMath::IsFinite(Ratio)?FMath::Max(0.f,Ratio):0.f;
+        }
+        return Config;
+    }
+    void APOnlyValues(const UUnitSkillBase& Skill,EUnitEffectKind Kind,float Ratio,TArray<float>& Values)
+    {
+        if(!IsValid(Skill.OwnerUnit))return;
+        const float AP=Skill.OwnerUnit->FinalStats.AbilityPower;
+        const float Value=(FMath::IsFinite(AP)?FMath::Max(0.f,AP):0.f)*Ratio;
+        for(int32 I=0;I<Skill.Settings.Effects.Num();++I)
+            if(Skill.Settings.Effects[I].Kind==Kind&&Values.IsValidIndex(I))Values[I]=Value;
+    }
+}
+float UKnightShieldSkill::GetShieldAPRatio() const
+{
+    const float Ratio=IsValid(OwnerUnit)&&OwnerUnit->StarLevel==2?TwoStarShieldAPRatio:OneStarShieldAPRatio;
+    return FMath::IsFinite(Ratio)?FMath::Max(0.f,Ratio):0.f;
+}
+FUnitSkillDefinition UKnightShieldSkill::BuildSettings() const
+{return APOnlySettings(Settings,EUnitEffectKind::Shield,OneStarShieldAPRatio);}
+void UKnightShieldSkill::CustomizeEffectValues(TArray<float>& Values) const
+{APOnlyValues(*this,EUnitEffectKind::Shield,GetShieldAPRatio(),Values);}
 void UKnightShieldSkill::ApplyImpact_Implementation(const FUnitSkillDefinition& Config, ABattleUnitBase* Target,
     const TArray<float>& Values, const FUnitDamageRequest& Context)
 {
@@ -114,8 +143,17 @@ UMageFireballSkill::UMageFireballSkill()
     Settings.SkillId = TEXT("Fireball"); Settings.Target = EUnitSkillTarget::CurrentEnemy;
     Settings.CastRange = 3; Settings.AreaRadius = 1; Settings.bProjectile = true;
     FUnitSkillEffect Effect; Effect.EffectId = TEXT("Fireball_Damage"); Effect.Kind = EUnitEffectKind::Damage;
-    Effect.BaseValue = 100.f; Effect.TwoStarBaseValue = 324.f; Settings.Effects.Add(Effect);
+    Effect.AbilityPowerRatio = OneStarDamageAPRatio; Effect.TwoStarBaseValue = 0.f; Settings.Effects.Add(Effect);
 }
+float UMageFireballSkill::GetDamageAPRatio() const
+{
+    const float Ratio=IsValid(OwnerUnit)&&OwnerUnit->StarLevel==2?TwoStarDamageAPRatio:OneStarDamageAPRatio;
+    return FMath::IsFinite(Ratio)?FMath::Max(0.f,Ratio):0.f;
+}
+FUnitSkillDefinition UMageFireballSkill::BuildSettings() const
+{return APOnlySettings(Settings,EUnitEffectKind::Damage,OneStarDamageAPRatio);}
+void UMageFireballSkill::CustomizeEffectValues(TArray<float>& Values) const
+{APOnlyValues(*this,EUnitEffectKind::Damage,GetDamageAPRatio(),Values);}
 void UMageFireballSkill::ApplyImpact_Implementation(const FUnitSkillDefinition& Config, ABattleUnitBase* Target,
     const TArray<float>& Values, const FUnitDamageRequest& Context)
 {
