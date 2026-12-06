@@ -65,7 +65,7 @@ FVector2D UBattleHUDWidget::AbsoluteToDesign(FVector2D P) const
 bool UBattleHUDWidget::IsOverUI(FVector2D P) const
 {
     P = ScreenToDesign(P);
-    for (int32 I=0;I<7;++I) if (RegionVisible[I] && RegionRects[I].ContainsPoint(P)) return true;
+    for (int32 I=0;I<7;++I) if (I!=2 && RegionVisible[I] && RegionRects[I].ContainsPoint(P)) return true;
     return false;
 }
 bool UBattleHUDWidget::IsOverSaleArea(FVector2D P) const
@@ -105,25 +105,10 @@ void UBattleHUDWidget::Layout()
     RegionVisible[1] = Mode && Mode->bEncounterReady;
     ABattleUnitBase* Unit = PC ? PC->InspectedUnit.Get() : nullptr;
     RegionVisible[2] = IsValid(Unit) && !bResult && !PC->bIsUnitDragging;
-    FVector2D InfoSize=Style->InfoSize;
-    InfoSize.X=FMath::Max(InfoSize.X,3.f*Style->EquippedItemSize+60.f);
-    if(Unit)InfoSize.Y=FMath::Max(InfoSize.Y,332.f+Unit->GetEquippedSkills().Num()*65.f+Style->EquippedItemSize);
-    InfoSize.Y=FMath::Min(InfoSize.Y,Ref.Y-40.f);
-    if (Unit != LastInspected.Get() || !FMath::IsNearlyEqual(RegionRects[2].Right-RegionRects[2].Left,InfoSize.X) || !FMath::IsNearlyEqual(RegionRects[2].Bottom-RegionRects[2].Top,InfoSize.Y))
-    {
-        LastInspected = Unit;
-        FVector2D At(Ref.X*.5f,Ref.Y*.4f), Projected;
-        if (IsValid(Unit) && PC->ProjectWorldLocationToScreen(Unit->GetActorLocation()+FVector(0,0,100),Projected,true)) At = ScreenToDesign(Projected);
-        const FVector2D Size=InfoSize;
-        float X = At.X+80;
-        if (X+Size.X > RegionRects[1].Left-12) X = At.X-Size.X-80;
-        X=FMath::Clamp(X,Style->InventoryPosition.X+Style->InventorySize.X+16,Ref.X-Size.X-16);
-        const float Y=FMath::Clamp(static_cast<float>(At.Y-Size.Y*.5f),24.f,FMath::Max(24.f,static_cast<float>(RegionRects[3].Top-Size.Y-12)));
-        RegionRects[2]=BattleHUDDraw::PanelRect(X,Y,Size.X,Size.Y);
-    }
+    LayoutUnitInfo();
     RegionVisible[4] = !TooltipTitle.IsEmpty();
-    const int32 Lines = BattleHUDDraw::Wrap(TooltipDetail,Style->TooltipWidth-32,BattleHUDDraw::Font(*Style,16)).Num();
-    const float TipHeight=FMath::Min(650.f,92.f+Lines*23.f);
+    const int32 Lines = BattleHUDDraw::Wrap(TooltipDetail,Style->TooltipWidth-32,BattleHUDDraw::Font(*Style,Style->TooltipFonts.Body)).Num();
+    const float TipHeight=FMath::Min(650.f,FMath::Max(73.f,Style->TooltipFonts.Title+38.f)+19.f+Lines*(Style->TooltipFonts.Body+7.f));
     const bool bReadingTip=RegionVisible[4] && RegionRects[4].ContainsPoint(MouseDesign);
     const float TipX=bReadingTip?RegionRects[4].Left:FMath::Clamp(static_cast<float>(MouseDesign.X+18),12.f,static_cast<float>(Ref.X-Style->TooltipWidth-12));
     const float TipY=bReadingTip?RegionRects[4].Top:FMath::Clamp(static_cast<float>(MouseDesign.Y+18),12.f,FMath::Max(12.f,static_cast<float>(Ref.Y-TipHeight-12)));
@@ -134,7 +119,7 @@ void UBattleHUDWidget::Layout()
         const FSlateRect& R=RegionRects[I];
         PanelSlot->SetPosition(DesignOrigin+FVector2D(R.Left,R.Top)*DesignScale);
         PanelSlot->SetSize(FVector2D(R.Right-R.Left,R.Bottom-R.Top)*DesignScale);
-        Panels[I]->SetVisibility(!RegionVisible[I] ? ESlateVisibility::Collapsed : I==4 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Visible);
+        Panels[I]->SetVisibility(!RegionVisible[I] ? ESlateVisibility::Collapsed : I==4||I==2 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Visible);
     }
 }
 void UBattleHUDWidget::NativeTick(const FGeometry& G,float Delta)
@@ -167,6 +152,7 @@ void UBattleHUDWidget::NativeTick(const FGeometry& G,float Delta)
         MouseDesign=(Local-DesignOrigin)/DesignScale;
     }
     UpdateVolumeDrag();UpdateItemDrag();
+    UpdateUnitHover(Delta);
     UpdateHover(); Layout(); InvalidateLayoutAndVolatility();
     for (const auto& Panel:Panels) Panel->InvalidateLayoutAndVolatility();
 }

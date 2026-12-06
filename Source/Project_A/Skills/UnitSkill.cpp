@@ -110,6 +110,7 @@ void UKnightShieldSkill::ApplyImpact_Implementation(const FUnitSkillDefinition& 
 
 UMageFireballSkill::UMageFireballSkill()
 {
+    bRetargetOnCastTargetDeath = true;
     Settings.SkillId = TEXT("Fireball"); Settings.Target = EUnitSkillTarget::CurrentEnemy;
     Settings.CastRange = 3; Settings.AreaRadius = 1; Settings.bProjectile = true;
     FUnitSkillEffect Effect; Effect.EffectId = TEXT("Fireball_Damage"); Effect.Kind = EUnitEffectKind::Damage;

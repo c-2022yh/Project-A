@@ -388,6 +388,7 @@ private:
     void TickTileImpacts(float Delta);
     void TickProjectiles(float Delta);
     void TickAction(float Delta);
+    bool TryRetargetCastingSkill();
     void BeginSkillCastingMontage(int32 ActionId);
     void BeginSkillReleaseMontage(int32 ActionId);
     void Think();

@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "Fonts/SlateFontInfo.h"
+#include "BattleHUDFontSizes.h"
 #include "BattleHUDStyle.generated.h"
 
 class UTexture2D;
@@ -13,6 +14,21 @@ class PROJECT_A_API UBattleHUDStyle : public UDataAsset
 {
     GENERATED_BODY()
 public:
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts") FBattleUnitInfoFontSizes UnitInfoFonts;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts") FBattleDescriptionFontSizes SkillDescriptionFonts;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts") FBattleDescriptionFontSizes ItemDescriptionFonts;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts") FBattleInventoryFontSizes InventoryFonts;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts") FBattleDamageFontSizes DamageFonts;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts") FBattleShopFontSizes ShopFonts;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts") FBattleTooltipFontSizes TooltipFonts;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts") FBattleAudioFontSizes AudioFonts;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts") FBattleResultFontSizes ResultFonts;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts", meta=(ToolTip="설명 카드 묶음이 화면을 넘을 때 본문을 자동으로 줄인다.")) bool bAutoShrinkDescriptionFonts = true;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts", meta=(ClampMin="8",ClampMax="32",ToolTip="자동 축소 하한. 원래 본문 크기가 이 값보다 작으면 원래 크기를 유지한다.")) float MinimumDescriptionFontSize = 11.f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Unit Info") bool bHoverUnitInfo = true;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Unit Info", meta=(ClampMin="0",ClampMax="1")) float UnitHoverDelay = .2f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Unit Info", meta=(ClampMin="340",ClampMax="500")) float HoverInfoWidth = 380.f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Unit Info", meta=(ClampMin="260",ClampMax="500")) float UnitDetailWidth = 320.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Icons", meta=(ToolTip="골드 보상 카드와 보유 골드, 구매/새로고침/판매 금액에 공통 사용. 비워두면 골드 문구를 표시한다.")) TObjectPtr<UTexture2D> GoldIcon = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Audio", meta=(ToolTip="버튼/카드에 마우스가 들어갈 때 한 번 재생한다. 비워두면 무음.")) TObjectPtr<USoundBase> HoverSound = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Audio", meta=(ToolTip="활성화된 UI 항목을 왼쪽 클릭할 때 재생한다. 비워두면 무음.")) TObjectPtr<USoundBase> ClickSound = nullptr;

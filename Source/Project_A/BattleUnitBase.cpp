@@ -1575,6 +1575,8 @@ bool ABattleUnitBase::CommitAttackHit(int32 ActionId)
         for (UUnitSkillBase* Skill : SkillInstances) Skill->OnBasicAttackReleased();
         if (SkillPresentation) SkillPresentation->Play(ReleaseCue);
         TGuardValue<bool> Guard(bMeleePrimaryResolving, true);
+        if (!bInstant)
+            for (UUnitSkillBase* Skill : SkillInstances) Skill->PrepareBasicAttackImpact(Target,Damage);
         const FUnitDamageResult Result = Target->ReceiveDamage(Damage);
         if (bInstant && Result.bApplied && Definition.BasicAttack.BeamEffect)
         {
@@ -1726,6 +1728,12 @@ void ABattleUnitBase::TickAction(float Delta)
     }
     else if (ActionState == EUnitActionState::Casting && SkillInstances.IsValidIndex(ActiveSkillIndex))
     {
+        if(!bActionCommitted)
+        {
+            const auto* Active=Cast<UUnitActiveSkill>(SkillInstances[ActiveSkillIndex]);
+            if(Active&&Active->bRetargetOnCastTargetDeath)TryRetargetCastingSkill();
+            if(ActiveActionId!=Id||ActionState!=EUnitActionState::Casting||!bInCombat)return;
+        }
         const FUnitSkillDefinition Skill = SkillInstances[ActiveSkillIndex]->Settings;
         if (bSeparateSkillMontages && !bSkillCastingStarted && ActionElapsed >= SkillCastingStartTime
             && ActionElapsed < ActionDuration)
@@ -1830,6 +1838,35 @@ bool ABattleUnitBase::TryCastSkill()
     if (ActiveActionId == CastId) { OnManaChanged.Broadcast(this); OnSkillStarted.Broadcast(this, CastId); }
     return true;
 }
+bool ABattleUnitBase::TryRetargetCastingSkill()
+{
+    if(ActionState!=EUnitActionState::Casting||bActionCommitted||!SkillInstances.IsValidIndex(ActiveSkillIndex))return false;
+    auto* Skill=Cast<UUnitActiveSkill>(SkillInstances[ActiveSkillIndex]);
+    if(!Skill||!Skill->bRetargetOnCastTargetDeath||!Skill->RequiresLivingCastTarget())return false;
+    const auto* Previous=ActionTarget.Get();
+    if(IsValid(Previous)&&Previous->IsAlive()&&Previous->bInCombat)return true;
+    auto* Replacement=Skill->SelectTarget();
+    const auto Eligible=[&](ABattleUnitBase* Unit)
+    {return IsEnemyAttackTarget(Unit)&&IsInRange(Unit,Skill->Settings.CastRange)&&Skill->CanUse(Unit);};
+    if(!Eligible(Replacement))
+    {
+        Replacement=nullptr;int32 BestDistance=MAX_int32;
+        // CurrentEnemy 방식은 기존 CurrentTarget만 반환하므로 사망 시 직접 새 후보를 찾는다.
+        for(ABattleUnitBase* Unit:CombatRoster)
+            if(Eligible(Unit))
+            {
+                const int32 Distance=HexDistance(CurrentTile,Unit->CurrentTile);
+                if(Distance<BestDistance){Replacement=Unit;BestDistance=Distance;}
+            }
+    }
+    if(!Replacement)return false;
+    const int32 CastId=ActiveActionId;
+    ActionTarget=Replacement;CurrentTarget=Replacement;
+    FaceLocation(*this,Replacement->GetActorLocation());
+    Skill->PrepareCast(Replacement,CastId);
+    return ActiveActionId==CastId&&ActionState==EUnitActionState::Casting&&bInCombat&&IsAlive();
+}
+
 bool ABattleUnitBase::CommitSkillEffect(int32 ActionId)
 {
     if (!bInCombat || !IsAlive() || ActionState != EUnitActionState::Casting || ActiveActionId != ActionId || ActionId <= 0
@@ -1839,6 +1876,14 @@ bool ABattleUnitBase::CommitSkillEffect(int32 ActionId)
     // 자동 발동 모드에서 남아 있는 조기 Notify가 숫자로 지정한 선딜을 생략하지 못한다.
     if (bSeparateSkillTiming && !SkillInstances[ActiveSkillIndex]->Settings.bUseAnimNotify
         && ActionElapsed < ActionDuration) return false;
+    const auto* ActiveSkill=Cast<UUnitActiveSkill>(SkillInstances[ActiveSkillIndex]);
+    if(ActiveSkill&&ActiveSkill->bRetargetOnCastTargetDeath&&ActiveSkill->RequiresLivingCastTarget()
+        && !TryRetargetCastingSkill())
+    {
+        // 대상 없이 마나만 소모하지 않는다. 다음 유효한 시전 기회에 다시 사용한다.
+        if(ActiveActionId==ActionId&&ActionState==EUnitActionState::Casting)CancelAction(true);
+        return false;
+    }
     bActionCommitted = true;
     // 타격 성공뿐 아니라 대상 소멸로 불발된 경우에도 시전 중 발광을 즉시 정리한다.
     ON_SCOPE_EXIT { if (SkillPresentation) SkillPresentation->RefreshStates(); };
@@ -1850,7 +1895,7 @@ bool ABattleUnitBase::CommitSkillEffect(int32 ActionId)
         SkillRecoveryEndTime = (bNotify ? ActionElapsed : FMath::Min(ActionElapsed, ActionDuration)) + SkillRecoverySeconds;
     }
     ABattleUnitBase* Target = ActionTarget.Get();
-    // 시전 대상이 사망해도 자동 이전하지 않는다. 일반 시전 불발은 마나 미환불이 임시 정책이다.
+    // 자동 이전을 사용하지 않는 기존 스킬의 대상 소멸 정책은 유지한다.
     if (SkillInstances[ActiveSkillIndex]->RequiresLivingCastTarget()
         && (!IsValid(Target) || !Target->IsAlive() || !Target->bInCombat)) return false;
     ExecuteSkill(SkillInstances[ActiveSkillIndex]->Settings, Target, ActionId);

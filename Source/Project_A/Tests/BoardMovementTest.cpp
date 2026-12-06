@@ -4,6 +4,7 @@
 #include "../BoardTile.h"
 #include "../BattleUnitBase.h"
 #include "../Skills/BlackfeatherArrowRainSkill.h"
+#include "../Skills/MeleeSplashPassiveSkill.h"
 #include "../Skills/AssassinShadowStrikeSkill.h"
 #include "../Skills/DirectionalMeleeSkills.h"
 #include "../Skills/ElementalistSkill.h"
@@ -991,6 +992,101 @@ bool FStepArrivalRetargetTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Arrival selects newly adjacent enemy"), A->CurrentTarget == Near);
         TestNull(TEXT("No unnecessary side step reserved"), F.Reservation(A));
         TestTrue(TEXT("Adjacent enemy is attacked immediately"), A->ActionState == EUnitActionState::BasicAttack);
+    }
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMeleeSplashPassiveTest,"ProjectA.Unit.MeleeSplash.FlanksAndFatalPrimary",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FMeleeSplashPassiveTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    for(const FIntPoint Direction:{FIntPoint(1,0),FIntPoint(0,1),FIntPoint(-1,1),FIntPoint(-1,0),FIntPoint(0,-1),FIntPoint(1,-1)})
+    for(bool Fatal:{false,true})
+    {
+        FFixture F;auto* Origin=F.Board->GetTile(2,2);const int32 Q=Origin->HexQ,R=Origin->HexR;
+        const int32 DQ=Direction.X,DR=Direction.Y;
+        auto* Front=F.Board->GetTileByHex(Q+DQ,R+DR);
+        auto* Left=F.Board->GetTileByHex(Q+DQ+DR,R-DQ);
+        auto* Right=F.Board->GetTileByHex(Q-DR,R+DQ+DR);
+        if(!Front||!Left||!Right){AddError(TEXT("Complete splash pattern required"));return false;}
+        Origin->TeamType=EBoardTileTeam::Enemy;for(auto* Tile:{Front,Left,Right})Tile->TeamType=EBoardTileTeam::Player;
+        auto* Attacker=F.Spawn(EBattleTeam::Enemy,Origin,100.f,UMeleeSplashPassiveSkill::StaticClass());
+        auto* Main=F.Spawn(EBattleTeam::Player,Front);
+        auto* A=F.Spawn(EBattleTeam::Player,Left);auto* B=F.Spawn(EBattleTeam::Player,Right);
+        if(!Attacker||!Main||!A||!B)return false;
+        for(auto* Unit:{Attacker,Main,A,B})Unit->StartCombat();
+        if(Fatal)Main->CurrentHP=1.f;
+        Attacker->CurrentTarget=Main;
+        TestTrue(TEXT("Start melee basic attack"),Attacker->TryBasicAttack());
+        TestTrue(TEXT("Commit primary attack"),Attacker->CommitAttackHit(Attacker->ActiveActionId));
+        TestEqual(TEXT("Left receives 50% AD without critical"),A->CurrentHP,950.f);
+        TestEqual(TEXT("Right receives 50% AD without critical"),B->CurrentHP,950.f);
+        TestEqual(TEXT("Attacker not hit by own splash"),Attacker->CurrentHP,1000.f);
+        if(Fatal)TestFalse(TEXT("Splash survives primary target death"),Main->IsAlive());
+        FUnitDamageResult Duplicate;Duplicate.bApplied=true;
+        Attacker->GetEquippedSkills()[0]->OnBasicAttackLanded(Duplicate);
+        TestEqual(TEXT("Duplicate notification cannot repeat splash"),A->CurrentHP,950.f);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArrowRainOccupiedCenterTest,"ProjectA.Unit.BlackfeatherArrowRain.OccupiedCenterOnly",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FArrowRainOccupiedCenterTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;FFixture F;
+    auto* Archer=F.Spawn(EBattleTeam::Player,F.Board->GetTile(0,0),100.f,UBlackfeatherArrowRainSkill::StaticClass());
+    auto* Empty=F.Board->GetTile(3,2);auto Neighbors=F.Board->GetNeighbors(Empty);
+    if(!TestEqual(TEXT("Full ring for empty-center regression"),Neighbors.Num(),6))return false;
+    TArray<ABattleUnitBase*> Enemies;
+    for(int32 I:{0,2,4}){Neighbors[I]->TeamType=EBoardTileTeam::Enemy;Enemies.Add(F.Spawn(EBattleTeam::Enemy,Neighbors[I]));}
+    Archer->StartCombat();for(auto* Unit:Enemies)Unit->StartCombat();
+    auto* Skill=CastChecked<UBlackfeatherArrowRainSkill>(Archer->GetEquippedSkills()[0]);
+    auto* Center=Skill->FindImpactCenter();
+    if(!TestNotNull(TEXT("Select an occupied center"),Center))return false;
+    TestTrue(TEXT("Highest empty center is excluded"),Center!=Empty);
+    TestTrue(TEXT("Chosen center contains a living enemy"),Archer->IsEnemyTarget(Cast<ABattleUnitBase>(Center->OccupiedUnit)));
+    Enemies[0]->StopCombat();Enemies[0]->CurrentHP=0;
+    TestTrue(TEXT("Dead center occupant is excluded"),Skill->FindImpactCenter()!=Enemies[0]->CurrentTile);
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMageCastRetargetTest,"ProjectA.Unit.Mage.RetargetDuringCast",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FMageCastRetargetTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    for(bool Notify:{false,true})for(bool HasReplacement:{false,true})
+    {
+        FFixture F;auto* Origin=F.Board->GetTile(2,2);const int32 Q=Origin->HexQ,R=Origin->HexR;
+        auto* Front=F.Board->GetTileByHex(Q+1,R);
+        auto* Other=HasReplacement?F.Board->GetTileByHex(Q,R+1):F.Board->GetTile(5,4);
+        Origin->TeamType=EBoardTileTeam::Player;Front->TeamType=Other->TeamType=EBoardTileTeam::Enemy;
+        auto* Mage=F.Spawn(EBattleTeam::Player,Origin,10.f,UMageFireballSkill::StaticClass());
+        auto* First=F.Spawn(EBattleTeam::Enemy,Front);auto* Next=F.Spawn(EBattleTeam::Enemy,Other);
+        if(!Mage||!First||!Next)return false;
+        auto* Skill=CastChecked<UMageFireballSkill>(Mage->GetEquippedSkills()[0]);
+        Skill->Settings.CastSeconds=.5f;Skill->Settings.bUseAnimNotify=Notify;
+        Skill->Settings.CastRange=1;Skill->Settings.AreaRadius=0;Skill->Settings.ProjectileSpeed=1000000.f;
+        const TArray<ABattleUnitBase*> Roster={Mage,First,Next};
+        for(auto* Unit:Roster){Unit->SetCombatRoster(Roster);Unit->StartCombat();}
+        Mage->CurrentTarget=First;Mage->GainMana(80.f);
+        if(!TestTrue(TEXT("Mage starts casting"),Mage->TryCastSkill()))return false;
+        const int32 CastId=Mage->ActiveActionId;Mage->Tick(.2f);
+        FUnitDamageRequest Fatal;Fatal.RawDamage=10000;Fatal.Type=EUnitDamageType::TrueDamage;
+        First->ReceiveDamage(Fatal);Mage->Tick(.1f);
+        TestEqual(TEXT("Target death keeps the same ongoing cast"),Mage->ActiveActionId,CastId);
+        TestEqual(TEXT("Retarget does not refund or spend extra mana during cast"),Mage->CurrentMana,0.f);
+        if(HasReplacement)TestTrue(TEXT("New in-range target selected during cast"),Mage->CurrentTarget==Next);
+        if(Notify)TestEqual(TEXT("Notify release retarget result"),Mage->CommitSkillEffect(CastId),HasReplacement);
+        else Mage->Tick(.21f);
+        if(HasReplacement)
+        {
+            Mage->Tick(.01f);
+            TestEqual(TEXT("Fireball lands on replacement target"),Next->CurrentHP,900.f);
+            TestFalse(TEXT("Old release notify cannot fire twice"),Mage->CommitSkillEffect(CastId));
+        }
+        else
+        {
+            TestEqual(TEXT("Out-of-range target is not hit"),Next->CurrentHP,1000.f);
+            TestEqual(TEXT("No replacement returns original cast mana"),Mage->CurrentMana,80.f);
+        }
     }
     return true;
 }

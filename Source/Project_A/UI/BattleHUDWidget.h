@@ -29,6 +29,15 @@ struct FBattleHUDHit
     int32 Revision = 0;
     bool bEnabled = true;
 };
+struct FBattleUnitDetailCard
+{
+    bool bSkill=false;
+    float TitleFontSize=17.f,BodyFontSize=15.f,HeaderHeight=50.f;
+    FString Title, Body;
+    UTexture2D* Icon=nullptr;
+    TArray<FString> Lines;
+    FSlateRect Rect;
+};
 
 // 작은 패널만 입력을 받는다. 화면 전체를 덮는 투명 위젯이 월드 클릭을 삼키지 않는다.
 UCLASS()
@@ -81,6 +90,14 @@ protected:
     virtual void NativeTick(const FGeometry&, float) override;
 private:
     friend class FNativeBattleHUDInteractionTest;
+    friend class FUnitInfoHoverLayoutTest;
+    TWeakObjectPtr<ABattleUnitBase> InfoHoverCandidate;
+    float InfoHoverSeconds=0.f;
+    FSlateRect InfoMainRect;
+    TArray<FBattleUnitDetailCard> UnitDetailCards;
+    void LayoutUnitInfo();
+    void UpdateUnitHover(float Delta);
+    void SetUnitHoverCandidate(ABattleUnitBase* Unit,float Delta);
     UPROPERTY(Transient) TObjectPtr<UCanvasPanel> Canvas;
     UPROPERTY(Transient) TArray<TObjectPtr<UBattleHUDRegionWidget>> Panels;
     UPROPERTY(Transient) TArray<FBattleDamageEntry> DamageRows;

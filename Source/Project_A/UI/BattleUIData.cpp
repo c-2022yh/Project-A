@@ -1,4 +1,6 @@
 #include "BattleUIData.h"
+#include "../Skills/SpellbladeSkills.h"
+#include "../Skills/MeleeSplashPassiveSkill.h"
 #include "../BattleUnitBase.h"
 #include "../Skills/UnitSkill.h"
 #include "../Skills/HeroStrikeSkill.h"
@@ -46,7 +48,8 @@ namespace BattleUIData
             {TEXT("BishopVictoryBlessing"),{TEXT("승리의 축복"),TEXT("아군 전체에게 강화 효과를 부여합니다.")}},
             {TEXT("Elementalist"),{TEXT("원소 마법"),TEXT("원소 마법으로 적을 공격합니다. 진화와 현재 형태에 따라 사용 효과가 달라집니다.")}},
             {TEXT("SniperPrecisionShot"),{TEXT("정밀 사격"),TEXT("주기적으로 강화된 기본 공격을 발사합니다.")}},
-            {TEXT("SpellbladeCrossSlash"),{TEXT("교차 베기"),TEXT("두 무기의 교차 공격으로 적에게 피해를 입힙니다.")}}
+            {TEXT("SpellbladeCrossSlash"),{TEXT("교차 베기"),TEXT("두 무기의 교차 공격으로 적에게 피해를 입힙니다.")}},
+            {TEXT("SpellbladeDualWield"),{TEXT("쌍검술"),TEXT("기본 공격을 두 번에 나누어 가합니다. 첫 타는 물리 피해, 두 번째 타는 마법 피해를 입힙니다.")}}
         };
         if (const auto* Found=Data.Find(Id)) return *Found;
         return {TEXT("스킬"),TEXT("이 유닛의 고유 효과입니다.")};
@@ -88,6 +91,11 @@ namespace BattleUIData
         // 전용 스킬은 범용 Effects 배열을 쓰지 않으므로 실제 BP 설정에서 수치를 읽는다.
         const float AD=Unit->FinalStats.AttackDamage, AP=Unit->FinalStats.AbilityPower/100.f;
         const bool Two=Unit->StarLevel==2;
+        if(const auto* S=Cast<USpellbladeDualWieldSkill>(Skill))
+            Lines.Add(FString::Printf(TEXT("첫 타 물리 피해: %.0f (공격력의 %g%%)\n두 번째 마법 피해: %.0f (주문력의 %g%%)"),
+                AD*S->PhysicalAttackDamageRatio,S->PhysicalAttackDamageRatio*100,Unit->FinalStats.AbilityPower*S->MagicalAbilityPowerRatio,S->MagicalAbilityPowerRatio*100));
+        if(const auto* S=Cast<UMeleeSplashPassiveSkill>(Skill))
+            Lines.Add(FString::Printf(TEXT("양옆 각각 물리 피해: %.0f (공격력의 %g%%)"),AD*S->SplashAttackDamageRatio,S->SplashAttackDamageRatio*100));
         if(const auto* S=Cast<UHeroStrikeSkill>(Skill))
         {
             bool Evolved=false;for(const auto* Other:Unit->GetEquippedSkills())if(const auto* Growth=Cast<UHeroGrowthPassiveSkill>(Other))Evolved=Growth->bEvolved;
@@ -126,7 +134,8 @@ namespace BattleUIData
                 if(M.MagicResistanceReduction>0)Lines.Add(FString::Printf(TEXT("마법 저항력 감소: %g%%"),M.MagicResistanceReduction*100));
                 if(M.AttackSpeedBonus>0)Lines.Add(FString::Printf(TEXT("공격 속도 증가: %g%%"),M.AttackSpeedBonus*100));
             }
-            if(E.Duration>0 && !M.bStun)Lines.Add(FString::Printf(TEXT("지속시간: %g초"),E.Duration));
+            if(E.Duration>0 && !M.bStun && (E.Kind==EUnitEffectKind::Modifier||E.Kind==EUnitEffectKind::Shield||E.Kind==EUnitEffectKind::EmpowerNextAttack))
+                Lines.Add(FString::Printf(TEXT("지속시간: %g초"),E.Duration));
         }
         return FString::Join(Lines,TEXT("\n"));
     }

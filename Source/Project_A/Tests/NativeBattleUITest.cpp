@@ -13,6 +13,8 @@
 #include "../BattleUnitBase.h"
 #include "../BoardTile.h"
 #include "../AutoBattlePlayerController.h"
+#include "../AutoBattleGameMode.h"
+#include "../Skills/SpellbladeSkills.h"
 #include "../Shop/ShopTransactionManager.h"
 #include "../Shop/ShopManager.h"
 #include "../Shop/RosterManager.h"
@@ -290,6 +292,74 @@ bool FLiveUnitInfoStatsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Expired buff restores current displayed speed"),Unit->FinalStats.AttackSpeed,Base.AttackSpeed);
     TestEqual(TEXT("Equipment bonus remains after buff expiry"),Unit->FinalStats.Armor,Base.Armor+30);
     Unit->StopCombat();
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUnitInfoHoverLayoutTest,"ProjectA.UI.UnitHoverInfoAndEffectStack",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FUnitInfoHoverLayoutTest::RunTest(const FString& Parameters)
+{
+    using namespace NativeBattleUITests;FFixture F;
+    FURL URL;URL.AddOption(TEXT("game=/Script/Project_A.AutoBattleGameMode"));F.World->SetGameMode(URL);F.World->InitializeActorsForPlay(URL);
+    auto* Mode=F.World->GetAuthGameMode<AAutoBattleGameMode>();Mode->bEncounterReady=true;
+    auto* PC=F.World->SpawnActor<AAutoBattlePlayerController>();PC->SetPlayer(NewObject<ULocalPlayer>(GEngine));
+    FUnitDefinition Definition;Definition.DisplayName=FText::FromString(TEXT("룬 검사"));
+    Definition.BaseStats.MaxHealth=900;Definition.BaseStats.AttackDamage=70;Definition.BaseStats.AbilityPower=100;
+    Definition.BaseStats.Armor=35;Definition.BaseStats.MagicResistance=30;Definition.BaseStats.AttackSpeed=.9f;Definition.BaseStats.MaxMana=60;
+    Definition.SkillClasses={USpellbladeCrossSlashSkill::StaticClass(),USpellbladeDualWieldSkill::StaticClass()};
+    F.Table->AddRow(TEXT("Spellblade"),Definition);
+    auto* Unit=F.World->SpawnActor<ABattleUnitBase>();FDataTableRowHandle Handle;Handle.DataTable=F.Table;Handle.RowName=TEXT("Spellblade");FString Error;
+    if(!TestTrue(TEXT("Initialize Spellblade UI fixture"),Unit->InitializeUnit(Handle,EBattleTeam::Player,1,Error)))return false;
+    auto* Tile=F.World->SpawnActor<ABoardTile>();Tile->TeamType=EBoardTileTeam::Player;Unit->PlaceOnTile(Tile);Mode->BattleUnits.Add(Unit);
+    auto* Manager=F.World->SpawnActor<AShopTransactionManager>();Manager->Shop=F.World->SpawnActor<AShopManager>();Manager->Roster=F.World->SpawnActor<ARosterManager>();Manager->Items=F.World->SpawnActor<AItemManager>();
+    auto* Placement=NewObject<UTestPlacement>(Manager->Roster);Manager->Roster->Placement.SetObject(Placement);Manager->Roster->Placement.SetInterface(Placement);
+    auto* Items=NewObject<UDataTable>(F.World);Items->RowStruct=FItemDefinition::StaticStruct();Manager->Items->ItemDefinitions=Items;
+    FItemDefinition Item;Item.Label=FText::FromString(TEXT("가죽 장화"));Item.Description=FText::FromString(TEXT("치명타 확률 +20%\n공격 시 추가 효과를 부여합니다."));Items->AddRow(TEXT("Boots"),Item);
+    Unit->EquipmentQuery.BindLambda([](){return TArray<FName>{TEXT("Boots"),TEXT("Boots"),TEXT("Boots")};});
+    auto* HUD=CreateWidget<UBattleHUDWidget>(PC);HUD->Style=NewObject<UBattleHUDStyle>(HUD);const auto Widget=HUD->TakeWidget();HUD->Layout();
+    HUD->SetUnitHoverCandidate(Unit,.1f);TestFalse(TEXT("Hover delay suppresses brief pass"),IsValid(PC->InspectedUnit.Get()));
+    HUD->SetUnitHoverCandidate(Unit,.11f);TestTrue(TEXT("Hover displays unit without click"),PC->InspectedUnit==Unit);
+    HUD->Layout();
+    TestEqual(TEXT("Both skills and all three item descriptions shown"),HUD->UnitDetailCards.Num(),5);
+    TestEqual(TEXT("Dual wield has a real name"),BattleUIData::SkillName(Unit->GetEquippedSkills()[1]),FString(TEXT("쌍검술")));
+    TestTrue(TEXT("Dual wield displays magical second hit"),BattleUIData::SkillText(Unit,Unit->GetEquippedSkills()[1]).Contains(TEXT("두 번째 마법 피해")));
+    TestFalse(TEXT("Instant slash damage has no fabricated duration"),BattleUIData::SkillText(Unit,Unit->GetEquippedSkills()[0]).Contains(TEXT("지속시간")));
+    TestTrue(TEXT("Compact main info width"),HUD->InfoMainRect.Right-HUD->InfoMainRect.Left<=400.f);
+    for(const FVector2D Size:{FVector2D(1920,1080),FVector2D(1280,720),FVector2D(2560,1080)})
+    {
+        HUD->RootSize=Size;HUD->Layout();
+        for(const auto& Card:HUD->UnitDetailCards)
+        {
+            TestTrue(TEXT("Description stays above shop"),Card.Rect.Bottom+HUD->RegionRects[2].Top<=HUD->RegionRects[3].Top);
+            TestTrue(TEXT("Description stays inside screen"),Card.Rect.Top+HUD->RegionRects[2].Top>=0&&Card.Rect.Right+HUD->RegionRects[2].Left<=HUD->Style->ReferenceSize.X);
+        }
+    }
+    HUD->RootSize=FVector2D(1920,1080);HUD->Layout();
+    if(!GUsingNullRHI)
+    {
+        Widget->SetCanTick(false);auto* Renderer=new FWidgetRenderer(false);const FVector2D Size(1920,1080);
+        auto* Target=FWidgetRenderer::CreateTargetFor(Size,TF_Bilinear,false);auto Window=SNew(SVirtualWindow).Size(Size);Window->SetContent(Widget);FHittestGrid Grid;
+        Renderer->DrawWindow(Target,Grid,Window,1.f,Size,0.f);
+        TArray<FColor> Pixels;FReadSurfaceDataFlags Flags;Flags.SetLinearToGamma(false);Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels,Flags);
+        TArray64<uint8> PNG;FImageUtils::PNGCompressImageArray(1920,1080,Pixels,PNG);
+        TestTrue(TEXT("Saved stacked hover UI preview"),FFileHelper::SaveArrayToFile(PNG,*(FPaths::ProjectSavedDir()/TEXT("NativeBattleUI/HoverInfoThreeItems.png"))));
+        BeginCleanup(Renderer);
+    }
+    HUD->Style->bAutoShrinkDescriptionFonts=false;
+    HUD->Style->SkillDescriptionFonts.Title=28;HUD->Style->SkillDescriptionFonts.Body=12;
+    HUD->Style->ItemDescriptionFonts.Title=14;HUD->Style->ItemDescriptionFonts.Body=9;
+    HUD->Style->UnitInfoFonts.StatLabel=11;HUD->Style->UnitInfoFonts.StatValue=13;
+    HUD->Layout();
+    for(const auto& Card:HUD->UnitDetailCards)
+    {
+        TestEqual(TEXT("Independent editor title size applies"),Card.TitleFontSize,Card.bSkill?28.f:14.f);
+        TestEqual(TEXT("Independent editor body size applies without forced minimum"),Card.BodyFontSize,Card.bSkill?12.f:9.f);
+        TestTrue(TEXT("Configured text still fits its panel"),Card.Rect.Bottom+HUD->RegionRects[2].Top<HUD->RegionRects[3].Top);
+    }
+    HUD->Style->bAutoShrinkDescriptionFonts=true;HUD->Style->MinimumDescriptionFontSize=8;
+    HUD->Style->SkillDescriptionFonts.Body=24;HUD->Style->ItemDescriptionFonts.Body=20;
+    HUD->Layout();
+    for(const auto& Card:HUD->UnitDetailCards)
+        TestTrue(TEXT("Automatic shrink respects configured lower bound"),Card.BodyFontSize>=8&&Card.BodyFontSize<=(Card.bSkill?24:20));
+    HUD->SetUnitHoverCandidate(nullptr,0.f);TestFalse(TEXT("Leaving unit closes info immediately"),IsValid(PC->InspectedUnit.Get()));
     return true;
 }
 #endif

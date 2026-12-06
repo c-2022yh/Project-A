@@ -18,7 +18,8 @@ namespace BattleHUDDraw
     inline FSlateFontInfo Font(const UBattleHUDStyle& Style, float Size)
     {
         FSlateFontInfo Result = Style.Font.FontObject ? Style.Font : FCoreStyle::GetDefaultFontStyle("Regular", 16);
-        Result.Size = FMath::Max(8, FMath::RoundToInt(Size)); return Result;
+        // Size는 화면 배율까지 적용된 값이다. 작은 창에서도 에디터 설정 비율을 유지한다.
+        Result.Size = FMath::Max(1, FMath::RoundToInt(FMath::IsFinite(Size)?Size:16.f)); return Result;
     }
     inline TArray<FString> Wrap(const FString& Text, float Width, const FSlateFontInfo& FontInfo)
     {

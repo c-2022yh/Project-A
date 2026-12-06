@@ -54,6 +54,8 @@ public:
     virtual bool OverridesBasicAttackSwingSound() const { return false; }
     virtual bool IsBasicAttackPresentationReady() const { return false; }
     virtual void OnBasicAttackReleased() {}
+    // 근접 평타의 피해 적용 직전 대상/방향을 보관한다. 주 대상 사망 후에도 연계 범위를 유지한다.
+    virtual void PrepareBasicAttackImpact(ABattleUnitBase* Target, const FUnitDamageRequest& Request) {}
     // 근접 평타와 평타 투사체가 실제로 피해를 적용한 뒤 결과를 받는다.
     virtual void OnBasicAttackLanded(const FUnitDamageResult& Result) {}
     // 공통 피해 처리에서 인정한 처치 관여. 사망 이벤트 전의 기록 갱신 전용 native 알림이다.
@@ -122,6 +124,8 @@ public:
     UUnitActiveSkill();
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Timing", meta=(ToolTip="체크하면 기절 중에도 진행 중인 시전을 유지한다. 기절 표시는 유지하되 시전 모션을 덮어쓰지 않는다. 해제하면 기절로 시전을 취소한다."))
     bool bPreventStunInterruption = false;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Timing", meta=(ToolTip="대상이 캐스팅 중 사망하면 사거리 안의 다른 적으로 바꾸고 남은 시전을 유지한다. 대체 대상이 없으면 시전 마나를 반환한다. 발사된 투사체는 변경하지 않는다."))
+    bool bRetargetOnCastTargetDeath = false;
     // 기존 BP는 CastSeconds 방식 그대로 유지한다. 켠 스킬만 선딜/후딜을 별도로 사용한다.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Timing")
     bool bUseSeparateCastTiming = false;
