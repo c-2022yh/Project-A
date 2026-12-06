@@ -110,10 +110,10 @@ public:
         meta = (ClampMin = "0.0", UIMin = "0.0"))
     float UnitDragThreshold = 8.0f;
 
-    // [맵/표현 튜닝] 드래그 표시 높이(cm). 배치 점유나 실제 타일 표면 높이를 바꾸는 값이 아니다.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Selection|Drag",
-        meta = (ClampMin = "0.0", UIMin = "0.0", ToolTip = "Additional height above the slot while dragging, in centimeters."))
-    float UnitDragHeightOffset = 100.0f;
+    // 이전 BP 데이터 호환용. 현재 드래그는 슬롯 표면 높이를 사용한다.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, AdvancedDisplay, Category = "Selection|Drag",
+        meta = (ClampMin = "0.0", UIMin = "0.0", ToolTip = "이전 데이터 호환용 값. 현재 드래그 높이에는 사용하지 않습니다."))
+    float UnitDragHeightOffset = 0.0f;
 
     // [BP 입력 연결] 선택 기물을 보드로 이동/교환한다. 내부적으로 드래그 종료 후 BoardManager를 호출하므로 점유를 별도로 수정하지 않는다.
     UFUNCTION(BlueprintCallable, Category = "Board")

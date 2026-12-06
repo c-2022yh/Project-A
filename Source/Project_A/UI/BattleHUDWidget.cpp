@@ -1,5 +1,6 @@
 #include "BattleHUDWidget.h"
 #include "BattleHUDStyle.h"
+#include "BattleCursorWidget.h"
 #include "BattleHUDSubsystem.h"
 #include "BattleHUDDraw.h"
 #include "../Audio/BattleAudioSubsystem.h"
@@ -40,9 +41,27 @@ TSharedRef<SWidget> UBattleHUDWidget::RebuildWidget()
     return Super::RebuildWidget();
 }
 void UBattleHUDWidget::NativeConstruct()
-{ Super::NativeConstruct(); if (!Style) Style = NewObject<UBattleHUDStyle>(this); Layout(); }
+{
+    Super::NativeConstruct(); if (!Style) Style = NewObject<UBattleHUDStyle>(this);
+    if(Style->CursorIcon)
+        if(auto* PC=GetOwningPlayer())
+        {
+            CursorWidget=CreateWidget<UBattleCursorWidget>(PC);
+            CursorWidget->Configure(Style->CursorIcon,Style->CursorSize,Style->CursorHotspot);
+            PC->SetMouseCursorWidget(EMouseCursor::Default,CursorWidget);
+        }
+    Layout();
+}
 void UBattleHUDWidget::NativeDestruct()
-{ EndVolumeDrag();CancelItemDrag(); Super::NativeDestruct(); }
+{
+    EndVolumeDrag();CancelItemDrag();
+    if(CursorWidget)
+    {
+        if(auto* PC=GetOwningPlayer())PC->SetMouseCursorWidget(EMouseCursor::Default,nullptr);
+        CursorWidget=nullptr;
+    }
+    Super::NativeDestruct();
+}
 AShopTransactionManager* UBattleHUDWidget::GetTransactions() const
 { return GetWorld()->GetSubsystem<UBattleHUDSubsystem>()->GetTransactions(); }
 const FUnitDefinition* UBattleHUDWidget::FindDefinition(FName Id) const

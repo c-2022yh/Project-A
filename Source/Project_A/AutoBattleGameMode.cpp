@@ -257,12 +257,23 @@ void AAutoBattleGameMode::RequestCombatStart()
     if (bEnableMainMapRoundTest)
     {
         if (bManagedBridgeReady && bEncounterReady && !bManagedTestFinished)
-        { RefreshManagedInteraction(true); CallManaged(TEXT("RequestCombatStart")); }
+        {
+            if(CurrentPhase!=EGamePhase::Preparation)return;
+            FString Failure;
+            if(!AutoDeployWaitingUnits(Failure)){StatusMessage=Failure;return;}
+            RefreshManagedInteraction(true); CallManaged(TEXT("RequestCombatStart"));
+        }
         return;
     }
     if (!bEncounterReady) return;
     if (CurrentPhase == EGamePhase::Preparation && !bPreparationActive) return;
     if (CurrentPhase != EGamePhase::Preparation && CurrentPhase != EGamePhase::RoundClear) return;
+    if(CurrentPhase==EGamePhase::Preparation&&IsValid(BoardManager))
+    {
+        FString Failure;
+        if(!AutoDeployWaitingUnits(Failure)){StatusMessage=Failure;return;}
+        if(!BoardManager->SavePlayerFormation()){StatusMessage=BoardManager->LastFormationFailureReason;return;}
+    }
     ReceiveCombatStartRequested();
 }
 void AAutoBattleGameMode::RequestBattleRestart()
@@ -298,12 +309,19 @@ void AAutoBattleGameMode::StartCombatPhase()
 {
     if (bEnableMainMapRoundTest && !bManagedStartAuthorized) { RequestCombatStart(); return; }
     if (!bEncounterReady || CurrentPhase != EGamePhase::Preparation) return;
+    if(!bEnableMainMapRoundTest&&IsValid(BoardManager))
+    {
+        FString Failure;
+        if(!AutoDeployWaitingUnits(Failure)){StatusMessage=Failure;return;}
+    }
     if (GetDeployedPlayerCount() == 0)
     {
         StatusMessage = TEXT("Place at least one player unit before starting.");
         RestartPreparationCountdown();
         return;
     }
+    if(!bEnableMainMapRoundTest&&IsValid(BoardManager)&&!BoardManager->SavePlayerFormation())
+    {StatusMessage=BoardManager->LastFormationFailureReason;return;}
     bBattleResultPending = false;
     ElapsedCombatTime = 0;
     for (ABattleUnitBase* Unit : BattleUnits) if (IsValid(Unit)) Unit->StartCombat();

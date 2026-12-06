@@ -1,4 +1,5 @@
 #include "BattleUIData.h"
+#include "SkillTooltipFormatter.h"
 #include "../Skills/SpellbladeSkills.h"
 #include "../Skills/MeleeSplashPassiveSkill.h"
 #include "../BattleUnitBase.h"
@@ -81,13 +82,12 @@ namespace BattleUIData
     {
         if (!Unit || !Skill) return {};
         FString Body=Skill->Description.IsEmpty() ? Fallback(Skill->Settings.SkillId).Detail : Skill->Description.ToString();
-        Body.ReplaceInline(TEXT("{AD}"),*FString::Printf(TEXT("%.0f"),Unit->FinalStats.AttackDamage));
-        Body.ReplaceInline(TEXT("{AP}"),*FString::Printf(TEXT("%.0f"),Unit->FinalStats.AbilityPower));
-        Body.ReplaceInline(TEXT("{STAR}"),*FString::FromInt(Unit->StarLevel));
+        Body=SkillTooltipFormatter::Format(Unit,Skill,Body);
         const bool Active=Skill->IsA<UUnitActiveSkill>();
         TArray<FString> Lines;
-        Lines.Add(Active ? FString::Printf(TEXT("액티브 · 마나 %.0f"),Unit->FinalStats.MaxMana) : TEXT("패시브"));
+        if(Skill->bShowTooltipHeader)Lines.Add(Active ? FString::Printf(TEXT("액티브 · 마나 %.0f"),Unit->FinalStats.MaxMana) : TEXT("패시브"));
         Lines.Add(Body);
+        if(!Skill->bAppendAutomaticTooltipStats)return FString::Join(Lines,TEXT("\n"));
         // 전용 스킬은 범용 Effects 배열을 쓰지 않으므로 실제 BP 설정에서 수치를 읽는다.
         const float AD=Unit->FinalStats.AttackDamage, AP=Unit->FinalStats.AbilityPower/100.f;
         const bool Two=Unit->StarLevel==2;

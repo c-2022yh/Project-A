@@ -25,7 +25,9 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Skill") FUnitSkillDefinition Settings;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Presentation") FUnitSkillPresentation Presentation;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI") FText DisplayName;
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI", meta=(MultiLine=true)) FText Description;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI", meta=(MultiLine=true,ToolTip="문구와 자동 값 포맷을 작성한다. 예: {DAMAGE:0} 피해 (공격력 {AD_RATIO}%). 설정 필드 직접 읽기: {AttackDamageRatio:percent}. 전체 포맷 안내: UI/SkillTooltipFormats.md")) FText Description;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI|Tooltip", meta=(ToolTip="액티브/패시브 종류와 마나를 설명 첫 줄에 표시한다. 끄면 Description부터 시작한다.")) bool bShowTooltipHeader = true;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI|Tooltip", meta=(ToolTip="기존 자동 피해량/버프/지속시간 설명을 뒤에 추가한다. Description을 직접 구성할 때는 해제한다.")) bool bAppendAutomaticTooltipStats = true;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI") TObjectPtr<UTexture2D> Icon = nullptr;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Skill|Runtime") TObjectPtr<ABattleUnitBase> OwnerUnit;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Skill|Runtime") int32 Counter = 0;

@@ -218,6 +218,8 @@ public:
     UFUNCTION(BlueprintCallable, Category="Round") void AdvanceRound();
     UFUNCTION(BlueprintCallable, Category="Game") void RestartBattle();
     UFUNCTION(BlueprintPure, Category="Game") int32 GetDeployedPlayerCount() const;
+    // 준비 단계에서 남은 한도를 대기석 왼쪽부터 채운다. 기존 배치는 이동하지 않는다.
+    UFUNCTION(BlueprintCallable, Category="Game|Preparation") bool AutoDeployWaitingUnits(FString& FailureReason);
     // 보상 선택 중에는 다음 전투의 라운드를 표시한다. 보상 지급 기준은 완료한 라운드다.
     UFUNCTION(BlueprintPure, Category="Game") int32 GetDisplayedRound() const { return RewardPreviewRound > 0 ? RewardPreviewRound : CurrentRound; }
     UFUNCTION(BlueprintPure, Category="Game") int32 GetAliveTeamCount(EBattleTeam Team) const;
@@ -245,6 +247,7 @@ protected:
 
 private:
     friend class FFinalRoundWithoutRewardTest;
+    bool bAutoDeploymentInProgress = false;
     friend class FRewardPreviewRoundTest;
     bool PrepareManagedRewardPreview(int32 CompletedRound);
     int32 RewardPreviewRound = 0;

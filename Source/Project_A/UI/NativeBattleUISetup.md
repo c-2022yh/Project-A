@@ -1,5 +1,25 @@
 # C++ 전투 HUD 설정과 확인
 
+## 마우스 커서 이미지 (2026-12-06)
+
+`DA_BattleHUDStyle → Cursor → Cursor Icon`에 투명 배경 텍스처를 지정한다. `Cursor Size`는 기본 48×48이며 `Cursor Hotspot`은 이미지 안에서 클릭되는 기준점(0~1)이다. 화살촉이 왼쪽 위 끝이면 0,0, 이미지에 여백이 있으면 화살촉이 있는 비율로 맞춘다. 비워두면 기본 커서가 유지된다. 저장 후 Play를 다시 시작하면 적용된다. 이미지 임포트는 UserInterface2D 압축 / UI 텍스처 그룹을 권장한다.
+
+## 설명 카드 여백과 드래그 높이 (2026-12-06)
+
+`DA_BattleHUDStyle → Layout → Unit Info → Description Padding`에서 스킬·장착 아이템 설명 카드의 Left / Top / Right / Bottom 안쪽 여백을 조절한다. `Description Card Spacing`은 카드 사이 세로 간격이다. 여백을 포함해 줄바꿈과 카드 높이를 계산한다. 값은 HUD 기준 해상도 단위이며 0~64 범위로 적용된다.
+
+유닛 드래그는 배치 표면 높이를 유지한다. 이전 `Unit Drag Height Offset` 값은 BP 호환용으로 남아 있지만 드래그 높이에 적용하지 않는다.
+
+## 전투 시작 시 대기석 자동 배치 (2026-12-06)
+
+전투 시작 버튼/Enter 요청 시 준비 단계의 남은 출전 한도를 대기석 왼쪽(Slot Index 오름차순)부터 채운다. 보드는 Row 0의 Column 0→4 순서이며 그다음 Row 1의 Column 0부터 이어진다. 기존 수동 배치는 이동하지 않고 점유된 칸·이동 불가 칸·예약 칸은 건너뛴다. 유닛이나 빈 칸이 부족하면 가능한 만큼만 배치한다. 자동 배치 후의 진형을 저장하므로 다음 라운드 복구에도 포함된다. 보상 선택 중·드래그 중·배치 잠금 상태에는 자동 배치하지 않는다.
+
+`AutoBattleGameMode → Auto Deploy Waiting Units`는 준비 단계에서 같은 규칙을 호출하는 BP용 함수다. 일반 게임 진행은 직접 연결할 필요 없이 기존 시작 경로에서 호출한다.
+
+## 직접 작성하는 스킬 설명 (2026-12-06)
+
+각 스킬 BP 클래스 디폴트 → UI → Description에 문구와 `{DAMAGE:0}`, `{AD_RATIO}%`, `{DURATION}` 등의 포맷을 작성한다. UI → Tooltip → Append Automatic Tooltip Stats를 끄면 기존 자동 수치 설명을 추가하지 않는다. Show Tooltip Header도 끄면 액티브/패시브·마나 줄까지 직접 구성할 수 있다. 기존 BP의 문구나 체크값은 자동 변경하지 않는다. 전체 포맷, 실제 필드명, 스킬별 복사 예시는 [SkillTooltipFormats.md](SkillTooltipFormats.md)에 정리했다.
+
 ## 에디터 폰트 크기 설정 (2026-12-06)
 
 `/Game/BluePrints/Widget/DA_BattleHUDStyle → Fonts`에서 크기를 바꾼다. 값은 Reference Size 기준이며 화면에는 기존 HUD 배율을 적용한다. 기존 Style → Font는 글꼴 종류에 사용하며 크기는 아래 항목별 값을 사용한다.

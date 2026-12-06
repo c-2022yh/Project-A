@@ -5,6 +5,7 @@
 #include "BattleHUDWidget.generated.h"
 
 class UBattleHUDStyle;
+class UBattleCursorWidget;
 class UCanvasPanel;
 class UBattleHUDWidget;
 class AShopTransactionManager;
@@ -33,6 +34,7 @@ struct FBattleUnitDetailCard
 {
     bool bSkill=false;
     float TitleFontSize=17.f,BodyFontSize=15.f,HeaderHeight=50.f;
+    FMargin Padding;
     FString Title, Body;
     UTexture2D* Icon=nullptr;
     TArray<FString> Lines;
@@ -89,6 +91,7 @@ protected:
     virtual void NativeDestruct() override;
     virtual void NativeTick(const FGeometry&, float) override;
 private:
+    UPROPERTY(Transient) TObjectPtr<UBattleCursorWidget> CursorWidget;
     friend class FNativeBattleHUDInteractionTest;
     friend class FUnitInfoHoverLayoutTest;
     TWeakObjectPtr<ABattleUnitBase> InfoHoverCandidate;

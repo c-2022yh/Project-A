@@ -3,6 +3,7 @@
 #include "Engine/DataAsset.h"
 #include "Fonts/SlateFontInfo.h"
 #include "BattleHUDFontSizes.h"
+#include "Layout/Margin.h"
 #include "BattleHUDStyle.generated.h"
 
 class UTexture2D;
@@ -14,6 +15,9 @@ class PROJECT_A_API UBattleHUDStyle : public UDataAsset
 {
     GENERATED_BODY()
 public:
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Cursor", meta=(ToolTip="비워두면 기본 마우스 커서를 사용한다. 투명 배경 텍스처를 권장한다.")) TObjectPtr<UTexture2D> CursorIcon = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Cursor", meta=(ClampMin="8",ClampMax="256",ToolTip="커서 표시 크기. HUD 기준 해상도 배율과 별개인 Slate 단위.")) FVector2D CursorSize = FVector2D(48,48);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Cursor", meta=(ClampMin="0",ClampMax="1",ToolTip="이미지 안의 실제 클릭 기준점. 왼쪽 위는 0,0 / 중앙은 0.5,0.5. 여백이 있으면 화살촉 위치에 맞춘다.")) FVector2D CursorHotspot = FVector2D::ZeroVector;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts") FBattleUnitInfoFontSizes UnitInfoFonts;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts") FBattleDescriptionFontSizes SkillDescriptionFonts;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Fonts") FBattleDescriptionFontSizes ItemDescriptionFonts;
@@ -29,6 +33,8 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Unit Info", meta=(ClampMin="0",ClampMax="1")) float UnitHoverDelay = .2f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Unit Info", meta=(ClampMin="340",ClampMax="500")) float HoverInfoWidth = 380.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Unit Info", meta=(ClampMin="260",ClampMax="500")) float UnitDetailWidth = 320.f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Unit Info", meta=(ToolTip="스킬·장착 아이템 설명 카드 안쪽 여백. Left/Top/Right/Bottom으로 따로 조절한다.")) FMargin DescriptionPadding = FMargin(14.f,10.f,14.f,12.f);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Unit Info", meta=(ClampMin="0",ClampMax="64",ToolTip="스킬·장착 아이템 설명 카드 사이의 세로 간격.")) float DescriptionCardSpacing = 10.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Icons", meta=(ToolTip="골드 보상 카드와 보유 골드, 구매/새로고침/판매 금액에 공통 사용. 비워두면 골드 문구를 표시한다.")) TObjectPtr<UTexture2D> GoldIcon = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Audio", meta=(ToolTip="버튼/카드에 마우스가 들어갈 때 한 번 재생한다. 비워두면 무음.")) TObjectPtr<USoundBase> HoverSound = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Audio", meta=(ToolTip="활성화된 UI 항목을 왼쪽 클릭할 때 재생한다. 비워두면 무음.")) TObjectPtr<USoundBase> ClickSound = nullptr;

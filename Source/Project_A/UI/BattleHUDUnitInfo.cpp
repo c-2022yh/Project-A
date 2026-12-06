@@ -12,6 +12,11 @@
 
 namespace
 {
+    float DescriptionHeight(const FBattleUnitDetailCard& Card)
+    {
+        const float TextHeight=Card.Lines.IsEmpty()?0.f:Card.Lines.Num()*(Card.BodyFontSize+5.f)-5.f;
+        return Card.HeaderHeight+8.f+TextHeight+Card.Padding.Bottom;
+    }
     struct FUnitInfoTextLayout
     {
         float BarY,BarHeight,BarStep,BarX,MetadataY,SeparatorY,StatsY,StatStep,SkillsSeparatorY,SkillsY,SkillStep;
@@ -80,6 +85,9 @@ void UBattleHUDWidget::LayoutUnitInfo()
     const float MainW=FMath::Max(FMath::Clamp(Style->HoverInfoWidth,340.f,500.f),72.f+2.f*(7.f*UF.StatLabel+3.25f*UF.StatValue+12.f));
     const float MainH=MainLayout.SkillsY+26.f+Unit->GetEquippedSkills().Num()*MainLayout.SkillStep+(Items?70.f:0.f);
     const float DetailW=FMath::Clamp(Style->UnitDetailWidth,260.f,500.f),Gap=10.f;
+    const float Spacing=FMath::Clamp(Style->DescriptionCardSpacing,0.f,64.f);
+    const auto Pad=[](float Value){return FMath::IsFinite(Value)?FMath::Clamp(Value,0.f,64.f):0.f;};
+    const FMargin CardPadding(Pad(Style->DescriptionPadding.Left),Pad(Style->DescriptionPadding.Top),Pad(Style->DescriptionPadding.Right),Pad(Style->DescriptionPadding.Bottom));
     const float Bottom=FMath::Max(400.f,static_cast<float>(RegionRects[3].Top)-12.f),Top=16.f;
     const float Available=Bottom-Top;
     float StackH=0.f,Reduction=0.f;
@@ -91,28 +99,30 @@ void UBattleHUDWidget::LayoutUnitInfo()
             const auto& F=Card.bSkill?Style->SkillDescriptionFonts:Style->ItemDescriptionFonts;
             const float Minimum=FMath::Min(F.Body,Style->MinimumDescriptionFontSize);
             Card.TitleFontSize=F.Title;Card.BodyFontSize=FMath::Max(Minimum,F.Body-Reduction);
+            Card.Padding=CardPadding;
             CanShrink|=Card.BodyFontSize>Minimum;
-            const int32 TitleLines=FMath::Min(2,Wrap(Card.Title,DetailW-66.f,Font(*Style,Card.TitleFontSize)).Num());
-            Card.HeaderHeight=FMath::Max(50.f,17.f+TitleLines*(Card.TitleFontSize+2.f));
-            Card.Lines=Wrap(Card.Body,DetailW-28.f,Font(*Style,Card.BodyFontSize));
-            StackH+=Card.HeaderHeight+12.f+Card.Lines.Num()*(Card.BodyFontSize+5.f)+Gap;
+            const float InnerWidth=FMath::Max(40.f,DetailW-CardPadding.Left-CardPadding.Right);
+            const int32 TitleLines=FMath::Min(2,Wrap(Card.Title,InnerWidth-42.f,Font(*Style,Card.TitleFontSize)).Num());
+            Card.HeaderHeight=CardPadding.Top+FMath::Max(32.f,TitleLines*(Card.TitleFontSize+2.f))+8.f;
+            Card.Lines=Wrap(Card.Body,InnerWidth,Font(*Style,Card.BodyFontSize));
+            StackH+=DescriptionHeight(Card)+Spacing;
         }
-        StackH=FMath::Max(0.f,StackH-Gap);
+        StackH=FMath::Max(0.f,StackH-Spacing);
         if(StackH<=Available||!CanShrink||!Style->bAutoShrinkDescriptionFonts)break;
         Reduction+=1.f;
     }
     // 긴 설명은 글자를 줄이고, 그래도 넘치면 마지막 줄을 생략해 화면 안에 유지한다.
     if(StackH>Available&&!UnitDetailCards.IsEmpty())
     {
-        const float Each=(Available-Gap*(UnitDetailCards.Num()-1))/UnitDetailCards.Num();
+        const float Each=(Available-Spacing*(UnitDetailCards.Num()-1))/UnitDetailCards.Num();
         StackH=0;
         for(auto& Card:UnitDetailCards)
         {
-            const int32 MaxLines=FMath::Max(1,FMath::FloorToInt((Each-Card.HeaderHeight-12.f)/(Card.BodyFontSize+5.f)));
+            const int32 MaxLines=FMath::Max(1,FMath::FloorToInt((Each-Card.HeaderHeight-8.f-Card.Padding.Bottom+5.f)/(Card.BodyFontSize+5.f)));
             if(Card.Lines.Num()>MaxLines){Card.Lines.SetNum(MaxLines);Card.Lines.Last()+=TEXT("…");}
-            StackH+=Card.HeaderHeight+12.f+Card.Lines.Num()*(Card.BodyFontSize+5.f)+Gap;
+            StackH+=DescriptionHeight(Card)+Spacing;
         }
-        StackH=FMath::Max(0.f,StackH-Gap);
+        StackH=FMath::Max(0.f,StackH-Spacing);
     }
     FVector2D At(Style->ReferenceSize.X*.5f,Style->ReferenceSize.Y*.4f),Screen;
     if(PC->ProjectWorldLocationToScreen(Unit->GetActorLocation()+FVector(0,0,100),Screen,true))At=ScreenToDesign(Screen);
@@ -132,8 +142,8 @@ void UBattleHUDWidget::LayoutUnitInfo()
     float Y=DetailY-BundleY;
     for(auto& Card:UnitDetailCards)
     {
-        const float Height=Card.HeaderHeight+12.f+Card.Lines.Num()*(Card.BodyFontSize+5.f);
-        Card.Rect=PanelRect(ToRight?MainW+Gap:0.f,Y,DetailW,Height);Y+=Height+Gap;
+        const float Height=DescriptionHeight(Card);
+        Card.Rect=PanelRect(ToRight?MainW+Gap:0.f,Y,DetailW,Height);Y+=Height+Spacing;
     }
 }
 
@@ -190,12 +200,13 @@ int32 UBattleHUDWidget::PaintInfo(const FGeometry& G,FSlateWindowElementList& E,
     for(const auto& Card:UnitDetailCards)
     {
         const auto& R=Card.Rect;Cards.Box(R,Style->Background,9,Style->Outline);
-        Cards.Icon(Card.Icon,PanelRect(R.Left+12,R.Top+10,32,32),Card.Title,Style->Outline);
-        const auto Titles=Wrap(Card.Title,R.Right-R.Left-66,Font(*Style,Card.TitleFontSize));
-        for(int32 I=0;I<FMath::Min(2,Titles.Num());++I)Cards.Text(Titles[I],R.Left+54,R.Top+9+I*(Card.TitleFontSize+2.f),Card.TitleFontSize,Style->Accent);
-        Cards.Box(PanelRect(R.Left+12,R.Top+Card.HeaderHeight,R.Right-R.Left-24,1),Style->Outline,0);
+        const auto& Pad=Card.Padding;
+        Cards.Icon(Card.Icon,PanelRect(R.Left+Pad.Left,R.Top+Pad.Top,32,32),Card.Title,Style->Outline);
+        const auto Titles=Wrap(Card.Title,R.Right-R.Left-Pad.Left-Pad.Right-42.f,Font(*Style,Card.TitleFontSize));
+        for(int32 I=0;I<FMath::Min(2,Titles.Num());++I)Cards.Text(Titles[I],R.Left+Pad.Left+42.f,R.Top+Pad.Top+I*(Card.TitleFontSize+2.f),Card.TitleFontSize,Style->Accent);
+        Cards.Box(PanelRect(R.Left+Pad.Left,R.Top+Card.HeaderHeight,R.Right-R.Left-Pad.Left-Pad.Right,1),Style->Outline,0);
         float LineY=R.Top+Card.HeaderHeight+8.f;
-        for(const auto& Line:Card.Lines){Cards.Text(Line,R.Left+14,LineY,Card.BodyFontSize);LineY+=Card.BodyFontSize+5.f;}
+        for(const auto& Line:Card.Lines){Cards.Text(Line,R.Left+Pad.Left,LineY,Card.BodyFontSize);LineY+=Card.BodyFontSize+5.f;}
     }
     return Cards.Layer;
 }

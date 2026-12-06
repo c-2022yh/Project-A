@@ -15,6 +15,10 @@
 #include "../AutoBattlePlayerController.h"
 #include "../AutoBattleGameMode.h"
 #include "../Skills/SpellbladeSkills.h"
+#include "../Skills/MeleeSplashPassiveSkill.h"
+#include "../Skills/PriestHealingLightSkill.h"
+#include "../Skills/ElementalistSkill.h"
+#include "../UI/SkillTooltipFormatter.h"
 #include "../Shop/ShopTransactionManager.h"
 #include "../Shop/ShopManager.h"
 #include "../Shop/RosterManager.h"
@@ -354,12 +358,64 @@ bool FUnitInfoHoverLayoutTest::RunTest(const FString& Parameters)
         TestEqual(TEXT("Independent editor body size applies without forced minimum"),Card.BodyFontSize,Card.bSkill?12.f:9.f);
         TestTrue(TEXT("Configured text still fits its panel"),Card.Rect.Bottom+HUD->RegionRects[2].Top<HUD->RegionRects[3].Top);
     }
+    TArray<float> Heights;
+    for(const auto& Card:HUD->UnitDetailCards)Heights.Add(Card.Rect.Bottom-Card.Rect.Top);
+    HUD->Style->DescriptionPadding.Bottom+=8.f;
+    HUD->Style->DescriptionCardSpacing=18.f;
+    HUD->Layout();
+    for(int32 I=0;I<HUD->UnitDetailCards.Num();++I)
+    {
+        const auto& Card=HUD->UnitDetailCards[I];
+        TestTrue(TEXT("Bottom padding expands description card"),FMath::IsNearlyEqual(Card.Rect.Bottom-Card.Rect.Top,Heights[I]+8.f));
+        if(I>0)TestTrue(TEXT("Configured description spacing applies"),FMath::IsNearlyEqual(Card.Rect.Top-HUD->UnitDetailCards[I-1].Rect.Bottom,18.f));
+    }
+    HUD->Style->DescriptionPadding.Bottom-=8.f;HUD->Style->DescriptionCardSpacing=10.f;
     HUD->Style->bAutoShrinkDescriptionFonts=true;HUD->Style->MinimumDescriptionFontSize=8;
     HUD->Style->SkillDescriptionFonts.Body=24;HUD->Style->ItemDescriptionFonts.Body=20;
     HUD->Layout();
     for(const auto& Card:HUD->UnitDetailCards)
         TestTrue(TEXT("Automatic shrink respects configured lower bound"),Card.BodyFontSize>=8&&Card.BodyFontSize<=(Card.bSkill?24:20));
     HUD->SetUnitHoverCandidate(nullptr,0.f);TestFalse(TEXT("Leaving unit closes info immediately"),IsValid(PC->InspectedUnit.Get()));
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSkillTooltipTemplateTest,"ProjectA.UI.SkillDescriptionFormats",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FSkillTooltipTemplateTest::RunTest(const FString& Parameters)
+{
+    using namespace NativeBattleUITests;FFixture F;
+    auto* Unit=F.Unit(TEXT("TooltipUnit"),EBattleTeam::Player,0);
+    if(!TestNotNull(TEXT("Tooltip owner"),Unit))return false;
+    Unit->FinalStats.AttackDamage=100;Unit->FinalStats.AbilityPower=200;Unit->StarLevel=2;
+    auto* Splash=NewObject<UMeleeSplashPassiveSkill>(Unit);Splash->OwnerUnit=Unit;Splash->Settings=Splash->BuildSettings();
+    const auto Format=[&](const UUnitSkillBase* Skill,const TCHAR* Text){return SkillTooltipFormatter::Format(Unit,Skill,Text);};
+    TestEqual(TEXT("Damage and percent aliases use actual settings"),Format(Splash,TEXT("{DAMAGE:0} / {AD_RATIO}% / {SplashAttackDamageRatio:percent}")),FString(TEXT("50 / 50% / 50%")));
+    TestEqual(TEXT("Decimals and common values"),Format(Splash,TEXT("{SplashAttackDamageRatio:3};{ad};{AP};{STAR}")),FString(TEXT("0.500;100;200;2")));
+    TestEqual(TEXT("Unknown tokens and escaped braces remain readable"),Format(Splash,TEXT("{{AD}} {UNKNOWN} {AD:9}")),FString(TEXT("{AD} {UNKNOWN} {AD:9}")));
+    Splash->Description=FText::FromString(TEXT("{NAME}: {DAMAGE:0} (공격력 {AD_RATIO}%)"));
+    Splash->bAppendAutomaticTooltipStats=false;Splash->bShowTooltipHeader=false;
+    TestEqual(TEXT("Authored description can fully replace automatic prose"),BattleUIData::SkillText(Unit,Splash),FString(TEXT("휩쓸기: 50 (공격력 50%)")));
+    Splash->bShowTooltipHeader=true;
+    TestTrue(TEXT("Header independently configurable"),BattleUIData::SkillText(Unit,Splash).StartsWith(TEXT("패시브\n")));
+    Splash->bAppendAutomaticTooltipStats=true;
+    TestTrue(TEXT("Legacy automatic values remain available"),BattleUIData::SkillText(Unit,Splash).Contains(TEXT("양옆 각각 물리 피해")));
+    Splash->SplashAttackDamageRatio=.75f;
+    TestEqual(TEXT("Editing coefficient updates tooltip without editing prose"),Format(Splash,TEXT("{DAMAGE} ({AD_RATIO}%)")),FString(TEXT("75 (75%)")));
+    auto* Generic=NewObject<UMageFireballSkill>(Unit);Generic->OwnerUnit=Unit;Generic->Settings.Effects.Reset();
+    FUnitSkillEffect Damage;Damage.Kind=EUnitEffectKind::Damage;Damage.BaseValue=50;Damage.TwoStarBaseValue=70;
+    Damage.AttackDamageRatio=1.5f;Damage.AbilityPowerRatio=.5f;Generic->Settings.Effects.Add(Damage);Generic->Settings.CastSeconds=.25f;
+    FUnitSkillEffect Buff;Buff.Kind=EUnitEffectKind::Modifier;Buff.Duration=4;Buff.bOverrideModifierAtTwoStars=true;
+    Buff.Modifier.ArmorReduction=.1f;Buff.TwoStarModifier.ArmorReduction=.5f;Buff.TwoStarModifier.DamageReduction=.4f;Generic->Settings.Effects.Add(Buff);
+    TestEqual(TEXT("Generic effect uses actual two-star base and live AD AP"),Format(Generic,TEXT("{DAMAGE};{BASE};{AD_RATIO};{AP_RATIO};{EFFECT0.VALUE}")),FString(TEXT("320;70;150;50;320")));
+    TestEqual(TEXT("Modifier duration and star override exclude damage placeholder duration"),Format(Generic,TEXT("{DURATION};{ARMOR_REDUCTION:0};{EFFECT1.DAMAGE_REDUCTION:0}")),FString(TEXT("4;50;40")));
+    TestEqual(TEXT("Nested numeric settings fields"),Format(Generic,TEXT("{Settings.CastSeconds:2}")),FString(TEXT("0.25")));
+    Generic->Settings.Effects[0].TwoStarBaseValue=-1;
+    TestEqual(TEXT("Inherited star base scaling matches combat calculation"),Format(Generic,TEXT("{EFFECT0.BASE:0};{DAMAGE:0}")),FString(TEXT("90;340")));
+    auto* Dual=NewObject<USpellbladeDualWieldSkill>(Unit);Dual->OwnerUnit=Unit;Dual->Settings=Dual->BuildSettings();
+    TestEqual(TEXT("Split attacks expose both damage types and actual coefficients"),Format(Dual,TEXT("{PHYSICAL_DAMAGE};{MAGIC_DAMAGE};{DAMAGE};{AD_RATIO};{AP_RATIO}")),FString(TEXT("50;70;120;50;35")));
+    auto* Heal=NewObject<UPriestHealingLightSkill>(Unit);Heal->OwnerUnit=Unit;Heal->Settings=Heal->BuildSettings();
+    TestEqual(TEXT("At-100-AP fields correctly convert to damage coefficients"),Format(Heal,TEXT("{HEAL:0};{AP_RATIO};{OneStarHealingAt100AP:0}")),FString(TEXT("1080;540;300")));
+    auto* Element=NewObject<UElementalistSkill>(Unit);Element->OwnerUnit=Unit;Element->Settings=Element->BuildSettings();
+    TestEqual(TEXT("Both elemental forms can be described at once"),Format(Element,TEXT("{FROST_DAMAGE};{FIRE_DAMAGE};{FROST_AP_RATIO};{FIRE_AP_RATIO}")),FString(TEXT("600;900;300;450")));
+    TestTrue(TEXT("Tooltip does not switch elemental form"),Element->GetForm()==EElementalForm::Frost);
     return true;
 }
 #endif
