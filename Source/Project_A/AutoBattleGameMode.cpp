@@ -690,7 +690,7 @@ void AAutoBattleGameMode::ManagedResolutionRequested(FGuid Encounter, bool Timed
         LastAudioResultEncounter=Encounter;
         if(auto* Audio=UBattleAudioSubsystem::Find(this))Audio->PlayEvent(bManagedDefeated?EBattleAudioEvent::Defeat:EBattleAudioEvent::Victory);
     }
-    if (RoundClearDisplaySeconds <= 0.f)
+    if (RoundClearDisplaySeconds <= 0.f || (!bManagedDefeated && CurrentRound == 5))
     {
         FinishManagedCombatResolution(Encounter, TimedOut);
         return;

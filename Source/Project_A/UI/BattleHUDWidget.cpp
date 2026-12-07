@@ -28,7 +28,7 @@ TSharedRef<SWidget> UBattleHUDWidget::RebuildWidget()
         if (!WidgetTree) WidgetTree = NewObject<UWidgetTree>(this);
         Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(); WidgetTree->RootWidget = Canvas;
         Canvas->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-        for (int32 I = 0; I < 7; ++I)
+        for (int32 I = 0; I < 8; ++I)
         {
             auto* Panel = CreateWidget<UBattleHUDRegionWidget>(GetOwningPlayer());
             Panel->Owner = this; Panel->Region = static_cast<EBattleHUDRegion>(I);
@@ -84,7 +84,7 @@ FVector2D UBattleHUDWidget::AbsoluteToDesign(FVector2D P) const
 bool UBattleHUDWidget::IsOverUI(FVector2D P) const
 {
     P = ScreenToDesign(P);
-    for (int32 I=0;I<7;++I) if (I!=2 && RegionVisible[I] && RegionRects[I].ContainsPoint(P)) return true;
+    for (int32 I=0;I<8;++I) if (I!=2 && RegionVisible[I] && RegionRects[I].ContainsPoint(P)) return true;
     return false;
 }
 bool UBattleHUDWidget::IsOverSaleArea(FVector2D P) const
@@ -94,11 +94,12 @@ bool UBattleHUDWidget::IsOverSaleArea(FVector2D P) const
 }
 void UBattleHUDWidget::Layout()
 {
-    if (!Style || Panels.Num()!=7) return;
+    if (!Style || Panels.Num()!=8) return;
     const FVector2D Ref = Style->ReferenceSize.ComponentMax(FVector2D(640,480));
     DesignScale = FMath::Max(.1, FMath::Min(RootSize.X/Ref.X,RootSize.Y/Ref.Y));
     DesignOrigin = (RootSize-Ref*DesignScale)*.5f;
     RegionRects[0] = BattleHUDDraw::PanelRect(Style->InventoryPosition.X,Style->InventoryPosition.Y,Style->InventorySize.X,Style->InventorySize.Y);
+    RegionRects[7] = BattleHUDDraw::PanelRect(Style->StartCombatPosition.X,Style->StartCombatPosition.Y,Style->StartCombatSize.X,Style->StartCombatSize.Y);
     const BattleHUDDraw::FMeterLayout MeterLayout(*Style);
     RegionRects[1] = BattleHUDDraw::PanelRect(Ref.X-Style->MeterMargin.X-Style->MeterSize.X,Style->MeterMargin.Y,Style->MeterSize.X,MeterLayout.BodyTop+MeterLayout.BodyHeight);
     // 상점은 16:9 기준 영역의 여백까지 포함한 실제 뷰포트 하단에 고정한다.
@@ -115,12 +116,15 @@ void UBattleHUDWidget::Layout()
     auto* Manager = GetTransactions();
     const bool bResult = Mode && (Mode->bShowingRoundClear||Mode->bManagedDefeated||Mode->bManagedTestFinished
         ||(!Mode->bEnableMainMapRoundTest&&(Mode->CurrentPhase==EGamePhase::RoundClear||Mode->CurrentPhase==EGamePhase::GameOver||Mode->CurrentPhase==EGamePhase::Victory)));
-    RegionRects[5]=BattleHUDDraw::PanelRect((Ref.X-520.f)*.5f,(Ref.Y-190.f)*.5f,520.f,190.f);
+    const bool bFinished = Mode && (Mode->bManagedTestFinished || Mode->CurrentPhase==EGamePhase::Victory);
+    const float ResultHeight=bFinished?270.f:190.f;
+    RegionRects[5]=BattleHUDDraw::PanelRect((Ref.X-560.f)*.5f,(Ref.Y-ResultHeight)*.5f,560.f,ResultHeight);
     RegionVisible[5]=bResult && !(Mode && Mode->IsHeroEvolutionBlocking());
     RegionRects[6]=BattleHUDDraw::PanelRect((Ref.X-520.f)*.5f,100.f,520.f,380.f);
     RegionVisible[6]=bAudioSettingsOpen;
     const bool bTrading = Manager && Manager->GetMatchState().Phase != EShopPhase::Inactive && Manager->GetMatchState().Phase != EShopPhase::Finished;
     RegionVisible[0] = !bResult&&(bTrading||(Mode&&Mode->bEncounterReady));
+    RegionVisible[7] = RegionVisible[0] && !(Mode && Mode->IsHeroEvolutionBlocking());
     RegionVisible[3] = bTrading&&!bResult;
     RegionVisible[1] = Mode && Mode->bEncounterReady;
     ABattleUnitBase* Unit = PC ? PC->InspectedUnit.Get() : nullptr;
@@ -134,7 +138,7 @@ void UBattleHUDWidget::Layout()
     const float TipX=bReadingTip?RegionRects[4].Left:FMath::Clamp(static_cast<float>(MouseDesign.X+18),12.f,static_cast<float>(Ref.X-Style->TooltipWidth-12));
     const float TipY=bReadingTip?RegionRects[4].Top:FMath::Clamp(static_cast<float>(MouseDesign.Y+18),12.f,FMath::Max(12.f,static_cast<float>(Ref.Y-TipHeight-12)));
     RegionRects[4]=BattleHUDDraw::PanelRect(TipX,TipY,Style->TooltipWidth,TipHeight);
-    for (int32 I=0;I<7;++I)
+    for (int32 I=0;I<8;++I)
     {
         auto* PanelSlot=Cast<UCanvasPanelSlot>(Panels[I]->Slot);
         const FSlateRect& R=RegionRects[I];
@@ -287,7 +291,7 @@ FReply UBattleHUDWidget::Wheel(EBattleHUDRegion Region,const FPointerEvent& E)
         if (const auto* Manager=GetTransactions();Manager && Manager->Items)
             for (FName Id:Manager->Items->GetInventory()) Unique.Add(Id);
         const float InventoryHeight=RegionRects[0].Bottom-RegionRects[0].Top;
-        const int32 Rows=FMath::Max(1,FMath::FloorToInt((InventoryHeight-174.f)/(Style->InventorySize.X-12.f)));
+        const int32 Rows=FMath::Max(1,FMath::FloorToInt((InventoryHeight-96.f)/(Style->InventorySize.X-12.f)));
         const int32 Pages=FMath::Max(1,FMath::DivideAndRoundUp(Unique.Num(),Rows));
         InventoryPage=FMath::Clamp(InventoryPage+Step,0,Pages-1);
     }
@@ -300,6 +304,7 @@ void UBattleHUDWidget::Execute(const FBattleHUDHit& Hit)
     if(Hit.Action==EBattleHUDAction::AudioSettings){SetAudioSettingsOpen(!bAudioSettingsOpen);return;}
     if(Hit.Action==EBattleHUDAction::CloseAudioSettings){SetAudioSettingsOpen(false);return;}
     if(Hit.Action==EBattleHUDAction::ResetAudio){if(auto* Audio=UBattleAudioSubsystem::Find(this))Audio->ResetVolumes();return;}
+    if(Hit.Action==EBattleHUDAction::ReturnToTitle){UGameplayStatics::OpenLevel(this,TEXT("/Game/Main/TitleMap"));return;}
     if(Hit.Action==EBattleHUDAction::StartCombat||Hit.Action==EBattleHUDAction::Restart)
     {
         if(auto* PC=Cast<AAutoBattlePlayerController>(GetOwningPlayer()))
@@ -333,6 +338,7 @@ int32 UBattleHUDWidget::PaintRegion(EBattleHUDRegion R,const FGeometry& G,FSlate
     if (!Style) return Layer;
     switch(R)
     {
+        case EBattleHUDRegion::StartCombat:return PaintStartCombat(G,E,Layer);
         case EBattleHUDRegion::Inventory:return PaintInventory(G,E,Layer);
         case EBattleHUDRegion::Meter:return PaintMeter(G,E,Layer);
         case EBattleHUDRegion::Info:return PaintInfo(G,E,Layer);

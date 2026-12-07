@@ -5,7 +5,8 @@
 
 class UBasicButton;
 class UProjectUITheme;
-class UTextBlock;
+class UDataTable;
+class UUnitPreviewInfo;
 
 UCLASS()
 class UProjectGameGuide : public UUserWidget
@@ -21,10 +22,15 @@ protected:
 
 private:
     UPROPERTY(Transient) TObjectPtr<UProjectUITheme> Theme;
-    UPROPERTY(Transient) TObjectPtr<UTextBlock> RoundDetails;
-    UPROPERTY(Transient) TArray<TObjectPtr<UBasicButton>> RoundButtons;
-    TArray<FText> RoundDescriptions;
+    UPROPERTY(Transient) TObjectPtr<UDataTable> Units;
+    UPROPERTY(Transient) TObjectPtr<UUnitPreviewInfo> UnitInfo;
+    UPROPERTY(Transient) TArray<TObjectPtr<UBasicButton>> StarButtons;
+    FName SelectedUnit;
+    int32 SelectedStars = 1;
+    int32 PartyStars = 1;
     FSimpleDelegate Close;
 
-    void SelectRound(int32 Index);
+    void SelectUnit(FName Id);
+    void SelectStars(int32 Stars);
+    void RefreshDetails();
 };

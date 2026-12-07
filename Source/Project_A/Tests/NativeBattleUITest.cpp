@@ -23,6 +23,12 @@
 #include "../UI/HeroEvolutionChoiceWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "../UI/BasicButton.h"
+#include "../UI/ProjectGameGuide.h"
+#include "../UI/ProjectUITheme.h"
+#include "Components/PanelWidget.h"
+#include "Components/TextBlock.h"
+#include "Components/RichTextBlock.h"
+#include "EngineUtils.h"
 #include "HAL/FileManager.h"
 #include "../UI/SkillTooltipFormatter.h"
 #include "../UI/BattleHUDDraw.h"
@@ -116,7 +122,7 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
     auto* PC=F.World->SpawnActor<AAutoBattlePlayerController>();auto* Player=NewObject<ULocalPlayer>(GEngine);PC->SetPlayer(Player);
     auto* HUD=CreateWidget<UBattleHUDWidget>(PC);if(!TestNotNull(TEXT("Native widget without BP class"),HUD))return false;
     HUD->Style=NewObject<UBattleHUDStyle>(HUD);const auto Widget=HUD->TakeWidget();HUD->Layout();
-    TestEqual(TEXT("Seven native interactive regions built"),HUD->Panels.Num(),7);
+    TestEqual(TEXT("Independent combat button region built"),HUD->Panels.Num(),8);
     for(const FVector2D Size:{FVector2D(1920,1080),FVector2D(1280,760),FVector2D(2560,1080)})
     {
         HUD->RootSize=Size;HUD->Layout();const auto& Rect=HUD->RegionRects[3];
@@ -124,6 +130,7 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Shop fills actual viewport to right edge"),FMath::IsNearlyEqual(HUD->DesignOrigin.X+Rect.Right*HUD->DesignScale,Size.X,.1));
         TestTrue(TEXT("Shop bottom has no letterbox gap"),FMath::IsNearlyEqual(HUD->DesignOrigin.Y+Rect.Bottom*HUD->DesignScale,Size.Y,.1));
         TestTrue(TEXT("Inventory ends above shop"),HUD->RegionRects[0].Bottom<Rect.Top);
+        TestTrue(TEXT("Combat button is separate from inventory"),HUD->RegionRects[7].Left>=HUD->RegionRects[0].Right);
     }
     HUD->RootSize=FVector2D(1920,1080);HUD->Layout();
     FBattleHUDHit Buy;Buy.Action=EBattleHUDAction::Buy;Buy.Index=0;Buy.Revision=Shop->GetShopRevision();HUD->Execute(Buy);
@@ -191,7 +198,7 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
             const FString Path=FPaths::ProjectSavedDir()/TEXT("NativeBattleUI")/Filename;
             TestTrue(TEXT("Native HUD rendered to review image"),FFileHelper::SaveArrayToFile(PNG,*Path));
             if(Pixels.Num()==1920*1080)TestTrue(TEXT("Panel preserves dark tint in actual renderer"),Pixels[710*1920+32].R<150);
-            const int32 TitleTop=FMath::RoundToInt(HUD->RegionRects[0].Top)+103;
+            const int32 TitleTop=FMath::RoundToInt(HUD->RegionRects[0].Top)+14;
             int32 WhitePixels=0;for(int32 Y=TitleTop;Y<TitleTop+32;++Y)for(int32 X=37;X<110;++X)if(Pixels.IsValidIndex(Y*1920+X)&&Pixels[Y*1920+X].R>190&&Pixels[Y*1920+X].G>190)++WhitePixels;
             TestTrue(TEXT("Localized title actually renders visible glyphs"),WhitePixels>20);
         };
@@ -496,7 +503,30 @@ bool FHeroEvolutionChoiceLayoutTest::RunTest(const FString& Parameters)
     auto* PC=F.World->SpawnActor<AAutoBattlePlayerController>();PC->SetPlayer(NewObject<ULocalPlayer>(GEngine));
     auto* Choice=CreateWidget<UHeroEvolutionChoiceWidget>(PC);Choice->Configure(*Hero->HeroEvolution);
     const auto Widget=Choice->TakeWidget();TArray<UWidget*> Children;Choice->WidgetTree->GetAllWidgets(Children);
-    TestEqual(TEXT("Exactly two final-form cards, no close button"),Children.FilterByPredicate([](UWidget* W){return W->IsA<UBasicButton>();}).Num(),2);
+    const auto Buttons = Children.FilterByPredicate([](UWidget* W){return W->IsA<UBasicButton>();});
+    TestEqual(TEXT("Two candidates and a separate confirmation"), Buttons.Num(), 3);
+    int32 Requests = 0, RequestedIndex = INDEX_NONE;
+    Choice->Choose = [&](int32 Index) { ++Requests; RequestedIndex = Index; return true; };
+    UBasicButton* Candidate = nullptr;
+    UBasicButton* Confirm = nullptr;
+    for (auto* Child : Buttons)
+    {
+        auto* Button = CastChecked<UBasicButton>(Child);
+        if (Button->HoverAction) Candidate = Button;
+        else Confirm = Button;
+    }
+    if (!TestNotNull(TEXT("Candidate hover"), Candidate) || !TestNotNull(TEXT("Confirmation"), Confirm)) return false;
+    TestFalse(TEXT("Must select before confirming"), Confirm->GetIsEnabled());
+    Candidate->HoverAction();
+    TestEqual(TEXT("Hover never commits a profession"), Requests, 0);
+    Candidate->Action();
+    TestEqual(TEXT("Card click only selects"), Requests, 0);
+    TestTrue(TEXT("Selection enables confirmation"), Confirm->GetIsEnabled());
+    Confirm->Action();
+    TestEqual(TEXT("Confirmation commits once"), Requests, 1);
+    TestEqual(TEXT("Selected final form is submitted"), RequestedIndex, 1);
+    Confirm->Action();
+    TestEqual(TEXT("Repeated confirmation is ignored"), Requests, 1);
     if (!GUsingNullRHI)
     {
         const FVector2D Size(1920,1080);auto* Renderer=new FWidgetRenderer(false);
@@ -505,8 +535,100 @@ bool FHeroEvolutionChoiceLayoutTest::RunTest(const FString& Parameters)
         Renderer->DrawWindow(Target,Grid,Window,1.f,Size,0.f);
         TArray<FColor> Pixels;FReadSurfaceDataFlags Flags;Flags.SetLinearToGamma(false);Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels,Flags);
         TArray64<uint8> PNG;FImageUtils::PNGCompressImageArray(1920,1080,Pixels,PNG);
-        const FString Folder=FPaths::ProjectSavedDir()/TEXT("NativeBattleUI");IFileManager::Get().MakeDirectory(*Folder,true);
+        const FString Folder=FString(FPlatformProcess::UserTempDir());IFileManager::Get().MakeDirectory(*Folder,true);
         TestTrue(TEXT("Evolution selection rendered"),FFileHelper::SaveArrayToFile(PNG,*(Folder/TEXT("HeroEvolutionChoice.png"))));
+        BeginCleanup(Renderer);
+    }
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTitleGuideInteractionTest, "ProjectA.UI.TitleGuide",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTitleGuideInteractionTest::RunTest(const FString& Parameters)
+{
+    NativeBattleUITests::FFixture F;
+    FURL URL;
+    URL.AddOption(TEXT("game=/Script/Engine.GameModeBase"));
+    F.World->SetGameMode(URL);
+    F.World->InitializeActorsForPlay(URL);
+    auto* PC = F.World->SpawnActor<AAutoBattlePlayerController>();
+    PC->SetPlayer(NewObject<ULocalPlayer>(GEngine));
+    auto* Theme = NewObject<UProjectUITheme>(PC);
+    Theme->Initialize();
+    auto* Guide = CreateWidget<UProjectGameGuide>(PC);
+    Guide->Configure(*Theme, FSimpleDelegate());
+    const auto Widget = Guide->TakeWidget();
+    TArray<UWidget*> Children;
+    Guide->WidgetTree->GetAllWidgets(Children);
+    TFunction<FString(UWidget*)> TextOf = [&TextOf](UWidget* Child) -> FString
+    {
+        if (const auto* Text = Cast<UTextBlock>(Child)) return Text->GetText().ToString();
+        if (const auto* Text = Cast<URichTextBlock>(Child)) return Text->GetText().ToString();
+        if (const auto* User = Cast<UUserWidget>(Child))
+            return User->WidgetTree ? TextOf(User->WidgetTree->RootWidget) : FString();
+        FString Result;
+        if (const auto* Panel = Cast<UPanelWidget>(Child))
+            for (auto* Content : Panel->GetAllChildren()) Result += TextOf(Content) + TEXT("\n");
+        return Result;
+    };
+    const auto HasText = [&](const TCHAR* Text) { return TextOf(Guide).Contains(Text); };
+    TestTrue(TEXT("Concept is visible"), HasText(TEXT("당신은 용사가 되어")));
+    TestTrue(TEXT("Item retrieval is explained"), HasText(TEXT("장착한 아이템이 회수")));
+    TestTrue(TEXT("Party list replaces codex"), HasText(TEXT("파티원 목록")));
+    TestFalse(TEXT("Round guide removed"), HasText(TEXT("라운드 안내")));
+    TestFalse(TEXT("Monster codex removed"), HasText(TEXT("몬스터 도감")));
+    TestTrue(TEXT("Hero starts with actual two-star stats"), HasText(TEXT("2성 · 기본 능력치")));
+
+    UBasicButton* PartyCard = nullptr;
+    UBasicButton* OneStar = nullptr;
+    UBasicButton* TwoStars = nullptr;
+    UBasicButton* HeroCard = nullptr;
+    for (auto* Child : Children)
+    {
+        auto* Button = Cast<UBasicButton>(Child);
+        if (!Button) continue;
+        const FString Text = TextOf(Button);
+        if (Button->HoverAction && Text.Contains(TEXT("코스트"))) PartyCard = Button;
+        if (Button->HoverAction && Text.Contains(TEXT("견습"))) HeroCard = Button;
+        if (Text.TrimStartAndEnd() == TEXT("1성")) OneStar = Button;
+        if (Text.TrimStartAndEnd() == TEXT("2성")) TwoStars = Button;
+    }
+    if (!TestNotNull(TEXT("Party card hover callback"), PartyCard)
+        || !TestNotNull(TEXT("Hero card hover callback"), HeroCard)
+        || !TestNotNull(TEXT("One-star control"), OneStar)
+        || !TestNotNull(TEXT("Two-star control"), TwoStars)) return false;
+    PartyCard->HoverAction();
+    TestTrue(TEXT("Party defaults to one star"), HasText(TEXT("1성 · 기본 능력치")));
+    TwoStars->Action();
+    TestTrue(TEXT("Star control updates details"), HasText(TEXT("2성 · 기본 능력치")));
+    HeroCard->HoverAction();
+    TestEqual(TEXT("Hero hides star controls"), OneStar->GetVisibility(), ESlateVisibility::Collapsed);
+    PartyCard->HoverAction();
+    TestTrue(TEXT("Party star selection survives hero inspection"), HasText(TEXT("2성 · 기본 능력치")));
+    OneStar->Action();
+    TestTrue(TEXT("Can return to one star"), HasText(TEXT("1성 · 기본 능력치")));
+    HeroCard->HoverAction();
+    for (const auto* Unit : TActorRange<ABattleUnitBase>(F.World))
+        TestTrue(TEXT("No live preview units left in title world"), Unit->IsActorBeingDestroyed());
+
+    if (!GUsingNullRHI)
+    {
+        const FVector2D Size(1336, 827);
+        auto* Renderer = new FWidgetRenderer(false);
+        auto* Target = FWidgetRenderer::CreateTargetFor(Size, TF_Bilinear, false);
+        auto Window = SNew(SVirtualWindow).Size(Size);
+        Window->SetContent(Widget);
+        FHittestGrid Grid;
+        Renderer->DrawWindow(Target, Grid, Window, 1.f, Size, 0.f);
+        // Auto-wrapped detail text needs another layout pass after its width is known.
+        Renderer->DrawWindow(Target, Grid, Window, 1.f, Size, 0.f);
+        TArray<FColor> Pixels;
+        FReadSurfaceDataFlags Flags;
+        Flags.SetLinearToGamma(false);
+        Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels, Flags);
+        TArray64<uint8> PNG;
+        FImageUtils::PNGCompressImageArray(1336, 827, Pixels, PNG);
+        const FString Output = FPlatformProcess::UserTempDir() / FString(TEXT("ProjectA-TitleGuide.png"));
+        TestTrue(TEXT("Guide rendered at supplied screenshot size"), FFileHelper::SaveArrayToFile(PNG, *Output));
         BeginCleanup(Renderer);
     }
     return true;

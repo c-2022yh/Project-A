@@ -1,15 +1,10 @@
 #include "HeroEvolutionChoiceWidget.h"
 #include "ProjectUITheme.h"
 #include "BasicButton.h"
-#include "BattleUIData.h"
-#include "BattleHUDRichText.h"
+#include "UnitPreviewInfo.h"
 #include "../BattleUnitBase.h"
 #include "../Skills/HeroEvolutionComponent.h"
-#include "../Skills/UnitSkill.h"
-#include "../UnitTypes.h"
 #include "Blueprint/WidgetTree.h"
-#include "Components/CanvasPanel.h"
-#include "Components/CanvasPanelSlot.h"
 #include "Components/Border.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -18,74 +13,131 @@
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/Image.h"
-#include "Components/ScrollBox.h"
-#include "Engine/World.h"
+#include "Components/ScaleBox.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
+
+#define LOCTEXT_NAMESPACE "HeroProfessionChoice"
 
 TSharedRef<SWidget> UHeroEvolutionChoiceWidget::RebuildWidget()
 {
     if (WidgetTree && !WidgetTree->RootWidget)
     {
-        auto* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(); WidgetTree->RootWidget = Canvas;
-        auto* Shade = WidgetTree->ConstructWidget<UBorder>(); Shade->SetBrushColor(FLinearColor(0,0,0,.7f));
-        auto* Background = Canvas->AddChildToCanvas(Shade); Background->SetAnchors(FAnchors(0,0,1,1)); Background->SetOffsets(FMargin(0));
-        Theme = NewObject<UProjectUITheme>(this); Theme->Initialize();
-        auto* Main = WidgetTree->ConstructWidget<UVerticalBox>();
-        auto* Title = UProjectUITheme::Label(*WidgetTree, FText::FromString(TEXT("용사의 최종 진화를 선택하세요")), 28, UProjectUITheme::Gold, true);
-        Title->SetJustification(ETextJustify::Center); Main->AddChildToVerticalBox(Title)->SetPadding(FMargin(0,0,0,12));
-        auto* Hint = UProjectUITheme::Label(*WidgetTree, FText::FromString(TEXT("이 선택은 이번 모험 동안 유지됩니다. 선택 후 보상을 받을 수 있습니다.")), 16, UProjectUITheme::Muted);
-        Hint->SetJustification(ETextJustify::Center); Main->AddChildToVerticalBox(Hint)->SetPadding(FMargin(0,0,0,20));
-        auto* Cards = WidgetTree->ConstructWidget<UHorizontalBox>(); Main->AddChildToVerticalBox(Cards);
+        auto& Tree = *WidgetTree;
+        auto* Overlay = Tree.ConstructWidget<UOverlay>();
+        Tree.RootWidget = Overlay;
+        auto* Shade = Tree.ConstructWidget<UBorder>();
+        Shade->SetBrushColor(FLinearColor(0, 0, 0, .7f));
+        auto* ShadeSlot = Overlay->AddChildToOverlay(Shade);
+        ShadeSlot->SetHorizontalAlignment(HAlign_Fill);
+        ShadeSlot->SetVerticalAlignment(VAlign_Fill);
+        Theme = NewObject<UProjectUITheme>(this);
+        Theme->Initialize();
+        auto* Main = Tree.ConstructWidget<UVerticalBox>();
+        auto* Title = UProjectUITheme::Label(Tree, LOCTEXT("Title", "용사의 전직을 선택하세요"), 28, UProjectUITheme::Gold, true);
+        Title->SetJustification(ETextJustify::Center);
+        Main->AddChildToVerticalBox(Title)->SetPadding(FMargin(0, 0, 0, 12));
+        auto* Hint = UProjectUITheme::Label(Tree, LOCTEXT("Hint", "카드에 마우스를 올려 정보를 확인하세요. 원하는 직업을 선택한 뒤 전직을 확정하세요."), 16, UProjectUITheme::Muted);
+        Hint->SetAutoWrapText(true);
+        Main->AddChildToVerticalBox(Hint)->SetPadding(FMargin(0, 0, 0, 20));
         const auto Options = Source.IsValid() ? Source->GetEvolutionOptions() : TArray<FDataTableRowHandle>();
-        for (int32 I=0; I<Options.Num(); ++I)
+        const auto* Hero = Source.IsValid() ? Cast<ABattleUnitBase>(Source->GetOwner()) : nullptr;
+        const int32 Stars = Hero ? Hero->StarLevel : 2;
+        auto* Body = Tree.ConstructWidget<UHorizontalBox>();
+        Main->AddChildToVerticalBox(Body)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+        auto* Cards = Tree.ConstructWidget<UHorizontalBox>();
+        Body->AddChildToHorizontalBox(Cards)->SetPadding(FMargin(0, 0, 20, 0));
+        UnitInfo = CreateWidget<UUnitPreviewInfo>(this);
+        Body->AddChildToHorizontalBox(UProjectUITheme::Frame(Tree, UnitInfo, FMargin(12)))
+            ->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+
+        ConfirmButton = CreateWidget<UBasicButton>(this);
+        ConfirmButton->SetTheme(*Theme);
+        ConfirmButton->SetLabel(LOCTEXT("SelectFirst", "전직할 직업을 선택하세요"));
+        ConfirmButton->SetIsEnabled(false);
+        ConfirmButton->Action = [this]
         {
-            const auto* Row = Options[I].GetRow<FUnitDefinition>(TEXT("Evolution choice")); if (!Row) continue;
-            auto* Button = CreateWidget<UBasicButton>(this); Button->SetTheme(*Theme);
-            Button->Action = [this,I] { if (!bCommitted && Choose) { bCommitted=true; if (!Choose(I)) bCommitted=false; } };
-            auto* Content = WidgetTree->ConstructWidget<UVerticalBox>();
+            if (bCommitted || SelectedIndex == INDEX_NONE || !Choose) return;
+            bCommitted = true;
+            if (!Choose(SelectedIndex)) bCommitted = false;
+        };
+        for (int32 Index = 0; Index < Options.Num(); ++Index)
+        {
+            const auto* Row = Options[Index].GetRow<FUnitDefinition>(TEXT("Profession choice"));
+            if (!Row) continue;
+            auto* Button = CreateWidget<UBasicButton>(this);
+            Button->SetTheme(*Theme);
+            const FText Name = Row->DisplayName.IsEmpty() ? FText::FromName(Options[Index].RowName) : Row->DisplayName;
+            auto* Content = Tree.ConstructWidget<UVerticalBox>();
+            auto* Portrait = Tree.ConstructWidget<USizeBox>();
+            Portrait->SetWidthOverride(128);
+            Portrait->SetHeightOverride(128);
             if (Row->Portrait)
             {
-                auto* Image = WidgetTree->ConstructWidget<UImage>(); Image->SetBrushFromTexture(Row->Portrait);
-                auto* ImageSize = WidgetTree->ConstructWidget<USizeBox>(); ImageSize->SetWidthOverride(96); ImageSize->SetHeightOverride(96); ImageSize->SetContent(Image);
-                auto* ImageSlot = Content->AddChildToVerticalBox(ImageSize); ImageSlot->SetHorizontalAlignment(HAlign_Center); ImageSlot->SetPadding(FMargin(0,0,0,16));
+                auto* Image = Tree.ConstructWidget<UImage>();
+                Image->SetBrushFromTexture(Row->Portrait);
+                auto* Fit = Tree.ConstructWidget<UScaleBox>();
+                Fit->SetStretch(EStretch::ScaleToFit);
+                Fit->SetContent(Image);
+                Portrait->SetContent(Fit);
             }
-            const FText Name = Row->DisplayName.IsEmpty() ? FText::FromName(Options[I].RowName) : Row->DisplayName;
-            auto* Label = UProjectUITheme::Label(*WidgetTree, Name, 27, UProjectUITheme::Gold, true);
-            Label->SetJustification(ETextJustify::Center); Content->AddChildToVerticalBox(Label)->SetPadding(FMargin(0,0,0,16));
-            const FString Stats = FString::Printf(TEXT("2성 · 체력 %.0f\n공격력 %.0f · 주문력 %.0f"), Row->BaseStats.MaxHealth * 1.8f, Row->BaseStats.AttackDamage * 1.8f, Row->BaseStats.AbilityPower);
-            auto* StatsLabel = UProjectUITheme::Label(*WidgetTree, FText::FromString(Stats), 16, UProjectUITheme::Muted);
-            StatsLabel->SetJustification(ETextJustify::Center); Content->AddChildToVerticalBox(StatsLabel)->SetPadding(FMargin(0,0,0,12));
-            auto* Skills = WidgetTree->ConstructWidget<UVerticalBox>();
-            // 후보의 실제 2성 수치로 기존 툴팁 포맷을 해석한다. 미리보기는 로스터에 등록하지 않는다.
-            FActorSpawnParameters Params; Params.ObjectFlags |= RF_Transient;
-            auto* Preview = GetWorld()->SpawnActor<ABattleUnitBase>(ABattleUnitBase::StaticClass(), FVector(0,0,-100000), FRotator::ZeroRotator, Params);
-            FString Error;
-            if (Preview && Preview->InitializeUnit(Options[I], EBattleTeam::Player, 2, Error))
+            else
             {
-                Preview->SetActorHiddenInGame(true); Preview->SetActorEnableCollision(false); Preview->SetActorTickEnabled(false);
-                for (const auto* Skill : Preview->GetEquippedSkills())
-                {
-                    FString Plain;
-                    for (const auto& Run : BattleHUDRichText::Parse(BattleUIData::SkillText(Preview, Skill))) Plain += Run.Text;
-                    auto* Body = UProjectUITheme::Label(*WidgetTree, FText::FromString(BattleUIData::SkillName(Skill)+TEXT("\n")+Plain), 16);
-                    Body->SetWrapTextAt(330.f); Skills->AddChildToVerticalBox(Body)->SetPadding(FMargin(0,0,0,12));
-                }
+                auto* Initial = UProjectUITheme::Label(Tree, FText::FromString(Name.ToString().Left(2)), 32, UProjectUITheme::Gold, true);
+                Initial->SetJustification(ETextJustify::Center);
+                auto* Background = Tree.ConstructWidget<UBorder>();
+                Background->SetBrushColor(UProjectUITheme::Ink);
+                Background->SetVerticalAlignment(VAlign_Center);
+                Background->SetContent(Initial);
+                Portrait->SetContent(Background);
             }
-            if (Preview) Preview->Destroy();
-            auto* Scroll = WidgetTree->ConstructWidget<UScrollBox>(); Scroll->AddChild(Skills);
-            auto* SkillSize = WidgetTree->ConstructWidget<USizeBox>(); SkillSize->SetHeightOverride(280); SkillSize->SetContent(Scroll);
-            Content->AddChildToVerticalBox(SkillSize);
-            auto* Select = UProjectUITheme::Label(*WidgetTree, FText::FromString(TEXT("이 형태로 진화")), 18, UProjectUITheme::Gold, true);
-            Select->SetJustification(ETextJustify::Center); Content->AddChildToVerticalBox(Select)->SetPadding(FMargin(0,16,0,0));
+            Content->AddChildToVerticalBox(Portrait)->SetHorizontalAlignment(HAlign_Center);
+            auto* Label = UProjectUITheme::Label(Tree, Name, 22, UProjectUITheme::Gold, true);
+            Label->SetJustification(ETextJustify::Center);
+            Content->AddChildToVerticalBox(Label)->SetPadding(FMargin(0, 12, 0, 4));
             Button->SetBody(Content);
-            auto* Size = WidgetTree->ConstructWidget<USizeBox>(); Size->SetWidthOverride(400); Size->SetMinDesiredHeight(400); Size->SetContent(Button);
-            Cards->AddChildToHorizontalBox(Size)->SetPadding(FMargin(10,0));
+            Button->HoverAction = [this, RowHandle = Options[Index], Stars] { UnitInfo->Configure(RowHandle, Stars); };
+            Button->Action = [this, Index, Name, RowHandle = Options[Index], Stars]
+            {
+                SelectedIndex = Index;
+                UnitInfo->Configure(RowHandle, Stars);
+                ConfirmButton->SetLabel(FText::Format(LOCTEXT("Confirm", "{0}로 전직"), Name));
+                ConfirmButton->SetIsEnabled(true);
+                for (const auto& Candidate : CandidateButtons) Candidate->SetRenderOpacity(.65f);
+                if (CandidateButtons.IsValidIndex(Index)) CandidateButtons[Index]->SetRenderOpacity(1.f);
+            };
+            CandidateButtons.Add(Button);
+            auto* CardSlot = Cards->AddChildToHorizontalBox(Button);
+            CardSlot->SetVerticalAlignment(VAlign_Top);
+            CardSlot->SetPadding(FMargin(0, 0, 10, 0));
         }
-        UProjectUITheme::Pin(*Canvas, *UProjectUITheme::Frame(*WidgetTree, Main, FMargin(24)), FVector2D(.5,.5), FVector2D(.5,.5), FVector2D::ZeroVector);
+        if (!Options.IsEmpty()) UnitInfo->Configure(Options[0], Stars);
+        auto* ConfirmSize = Tree.ConstructWidget<USizeBox>();
+        ConfirmSize->SetWidthOverride(360);
+        ConfirmSize->SetHeightOverride(48);
+        ConfirmSize->SetContent(ConfirmButton);
+        auto* ConfirmSlot = Main->AddChildToVerticalBox(ConfirmSize);
+        ConfirmSlot->SetHorizontalAlignment(HAlign_Center);
+        ConfirmSlot->SetPadding(FMargin(0, 18, 0, 0));
+        auto* Size = Tree.ConstructWidget<USizeBox>();
+        Size->SetWidthOverride(1040);
+        Size->SetHeightOverride(700);
+        Size->SetContent(Main);
+        auto* Fit = Tree.ConstructWidget<UScaleBox>();
+        Fit->SetStretch(EStretch::ScaleToFit);
+        Fit->SetStretchDirection(EStretchDirection::DownOnly);
+        Fit->SetContent(UProjectUITheme::Frame(Tree, Size, FMargin(24)));
+        auto* FitSlot = Overlay->AddChildToOverlay(Fit);
+        FitSlot->SetHorizontalAlignment(HAlign_Fill);
+        FitSlot->SetVerticalAlignment(VAlign_Fill);
     }
     return Super::RebuildWidget();
 }
-FReply UHeroEvolutionChoiceWidget::NativeOnKeyDown(const FGeometry& G, const FKeyEvent& Event)
+
+FReply UHeroEvolutionChoiceWidget::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
     if (Event.GetKey() == EKeys::Escape) return FReply::Handled();
-    return Super::NativeOnKeyDown(G, Event);
+    return Super::NativeOnKeyDown(Geometry, Event);
 }
+
+#undef LOCTEXT_NAMESPACE

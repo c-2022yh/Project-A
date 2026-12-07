@@ -56,6 +56,7 @@ void UBasicButton::Clicked()
 }
 void UBasicButton::Hovered()
 {
-    if (GetIsEnabled())
-        if (auto* Audio = UBattleAudioSubsystem::Find(this)) Audio->PlayInterfaceFeedback(false);
+    if (!GetIsEnabled()) return;
+    if (auto* Audio = UBattleAudioSubsystem::Find(this)) Audio->PlayInterfaceFeedback(false);
+    if (HoverAction) HoverAction();
 }

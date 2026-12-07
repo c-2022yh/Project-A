@@ -54,7 +54,11 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Audio", meta=(ToolTip="활성화된 UI 항목을 왼쪽 클릭할 때 재생한다. 비워두면 무음.")) TObjectPtr<USoundBase> ClickSound = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Audio", meta=(ClampMin="0",ClampMax="1")) float UISoundVolume = .7f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D ReferenceSize = FVector2D(1920, 1080);
-    // 전투 시작과 아이템 보관함을 하나의 왼쪽 패널에 배치한다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Icons") TObjectPtr<UTexture2D> StartCombatIcon = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Icons") TObjectPtr<UTexture2D> ShopLockIcon = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Icons") TObjectPtr<UTexture2D> ShopUnlockIcon = nullptr;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Start Combat") FVector2D StartCombatPosition = FVector2D(200, 24);
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Start Combat") FVector2D StartCombatSize = FVector2D(240, 64);
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InventoryPosition = FVector2D(24, 24);
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") FVector2D InventorySize = FVector2D(160, 760);
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout") bool bInventoryFillHeight = true;

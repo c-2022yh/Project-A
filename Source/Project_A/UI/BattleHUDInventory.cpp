@@ -8,35 +8,43 @@
 #include "../AutoBattlePlayerController.h"
 #include "Engine/World.h"
 
+int32 UBattleHUDWidget::PaintStartCombat(const FGeometry& G,FSlateWindowElementList& E,int32 L) const
+{
+    using namespace BattleHUDDraw;
+    FPainter P{G,E,L,DesignScale,*Style};
+    const float W=RegionRects[7].Right-RegionRects[7].Left,H=RegionRects[7].Bottom-RegionRects[7].Top;
+    const auto* Mode=GetWorld()->GetAuthGameMode<AAutoBattleGameMode>();
+    const auto* PC=Cast<AAutoBattlePlayerController>(GetOwningPlayer());
+    const bool CanStart=Mode&&Mode->bEncounterReady&&Mode->CurrentPhase==EGamePhase::Preparation&&!Mode->bShowingRoundClear&&PC&&!PC->IsUnitDragActive()&&!IsItemDragActive();
+    const FSlateRect StartRect=PanelRect(0,0,W,H);
+    P.Box(StartRect,CanStart?Style->Card:Style->Background,7,CanStart?Style->Accent:Style->Outline);
+    if (Style->StartCombatIcon) P.Icon(Style->StartCombatIcon,PanelRect(8,8,48,48),TEXT(""),Style->Accent);
+    P.Text(CanStart?TEXT("전투 시작"):Mode&&Mode->CurrentPhase==EGamePhase::Combat?TEXT("전투 중"):TEXT("준비 중"),Style->StartCombatIcon?66.f:16.f,20,Style->InventoryFonts.StartButton,CanStart?Style->Accent:Muted);
+    FBattleHUDHit Start;Start.Region=EBattleHUDRegion::StartCombat;Start.Action=EBattleHUDAction::StartCombat;Start.Key=TEXT("StartCombat");Start.Rect=StartRect;Start.bEnabled=CanStart;AddHit(MoveTemp(Start));
+    return P.Layer;
+}
+
 int32 UBattleHUDWidget::PaintInventory(const FGeometry& G,FSlateWindowElementList& E,int32 L) const
 {
     using namespace BattleHUDDraw;
     FPainter P{G,E,L,DesignScale,*Style};
     const float W=RegionRects[0].Right-RegionRects[0].Left,H=RegionRects[0].Bottom-RegionRects[0].Top;
     P.Box(PanelRect(0,0,W,H),Style->Background,12,Style->Outline);
-    const auto* Mode=GetWorld()->GetAuthGameMode<AAutoBattleGameMode>();
-    const auto* PC=Cast<AAutoBattlePlayerController>(GetOwningPlayer());
-    const bool CanStart=Mode&&Mode->bEncounterReady&&Mode->CurrentPhase==EGamePhase::Preparation&&!Mode->bShowingRoundClear&&PC&&!PC->IsUnitDragActive()&&!IsItemDragActive();
-    const FSlateRect StartRect=PanelRect(12,12,W-24,56);
-    P.Box(StartRect,CanStart?Style->Card:Style->Background,7,CanStart?Style->Accent:Style->Outline);
-    P.Text(CanStart?TEXT("전투 시작"):Mode&&Mode->CurrentPhase==EGamePhase::Combat?TEXT("전투 중"):TEXT("준비 중"),22,28,Style->InventoryFonts.StartButton,CanStart?Style->Accent:Muted);
-    FBattleHUDHit Start;Start.Region=EBattleHUDRegion::Inventory;Start.Action=EBattleHUDAction::StartCombat;Start.Key=TEXT("StartCombat");Start.Rect=StartRect;Start.bEnabled=CanStart;AddHit(MoveTemp(Start));
-    if(Mode&&CanStart&&Mode->RemainingPreparationTime>0)P.Text(FString::Printf(TEXT("준비 %d초"),FMath::CeilToInt(Mode->RemainingPreparationTime)),14,77,Style->InventoryFonts.Body,Muted);
-    P.Box(PanelRect(W-62,78,50,28),Style->Card,4,Style->Outline);P.Text(TEXT("설정"),W-54,83,Style->InventoryFonts.SettingsButton);
-    FBattleHUDHit Settings;Settings.Region=EBattleHUDRegion::Inventory;Settings.Action=EBattleHUDAction::AudioSettings;Settings.Key=TEXT("Audio.Open");Settings.Rect=PanelRect(W-62,78,50,28);AddHit(Settings);
-    P.Text(TEXT("아이템"),14,103,Style->InventoryFonts.Heading);
+    P.Box(PanelRect(W-62,14,50,28),Style->Card,4,Style->Outline);P.Text(TEXT("설정"),W-54,19,Style->InventoryFonts.SettingsButton);
+    FBattleHUDHit Settings;Settings.Region=EBattleHUDRegion::Inventory;Settings.Action=EBattleHUDAction::AudioSettings;Settings.Key=TEXT("Audio.Open");Settings.Rect=PanelRect(W-62,14,50,28);AddHit(Settings);
+    P.Text(TEXT("아이템"),14,14,Style->InventoryFonts.Heading);
     auto* Manager=GetTransactions(); if(!Manager || !Manager->Items)return P.Layer;
     TArray<FName> Ids; TMap<FName,int32> Counts;
     for(FName Id:Manager->Items->GetInventory()){if(!Counts.Contains(Id))Ids.Add(Id);++Counts.FindOrAdd(Id);}
     const float IconSize=W-24,Step=IconSize+12;
-    const int32 Rows=FMath::Max(1,FMath::FloorToInt((H-174)/Step));
+    const int32 Rows=FMath::Max(1,FMath::FloorToInt((H-96)/Step));
     const int32 Pages=FMath::Max(1,FMath::DivideAndRoundUp(Ids.Num(),Rows));
     const int32 Page=FMath::Clamp(InventoryPage,0,Pages-1);
     for(int32 I=0;I<Rows && Page*Rows+I<Ids.Num();++I)
     {
         const FName Id=Ids[Page*Rows+I]; FItemDefinition Item;
         if(!Manager->Items->GetItem(Id,Item))continue;
-        const float Y=142+I*Step; const FString Key=TEXT("Inventory.")+Id.ToString();
+        const float Y=64+I*Step; const FString Key=TEXT("Inventory.")+Id.ToString();
         P.Icon(Item.Icon?Item.Icon:Style->DefaultItemIcon,PanelRect(12,Y,IconSize,IconSize),Item.Label.ToString(),HoverKey==Key||DraggingItem==Id?Style->Hover:Style->Outline);
         P.Text(FString::Printf(TEXT("×%d"),Counts[Id]),W-48,Y+IconSize-26,Style->InventoryFonts.Count,Style->Accent);
         FBattleHUDHit Hit;Hit.Region=EBattleHUDRegion::Inventory;Hit.Action=EBattleHUDAction::Item;
@@ -44,7 +52,7 @@ int32 UBattleHUDWidget::PaintInventory(const FGeometry& G,FSlateWindowElementLis
         Hit.Detail=BattleUIData::ItemText(Item);Hit.Icon=Item.Icon;AddHit(MoveTemp(Hit));
         Hits.Last().ItemId=Id;
     }
-    if(Ids.IsEmpty())P.Text(TEXT("비어있음"),12,153,Style->InventoryFonts.Body,Muted);
+    if(Ids.IsEmpty())P.Text(TEXT("비어있음"),12,75,Style->InventoryFonts.Body,Muted);
     P.Text(FString::Printf(TEXT("%d / %d"),Page+1,Pages),21,H-28,Style->InventoryFonts.Body,Muted);
     return P.Layer;
 }

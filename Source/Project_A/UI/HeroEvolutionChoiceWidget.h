@@ -4,6 +4,8 @@
 
 class UHeroEvolutionComponent;
 class UProjectUITheme;
+class UBasicButton;
+class UUnitPreviewInfo;
 UCLASS()
 class PROJECT_A_API UHeroEvolutionChoiceWidget : public UUserWidget
 {
@@ -17,5 +19,9 @@ protected:
 private:
     UPROPERTY() TWeakObjectPtr<UHeroEvolutionComponent> Source;
     UPROPERTY() TObjectPtr<UProjectUITheme> Theme;
+    UPROPERTY() TObjectPtr<UUnitPreviewInfo> UnitInfo;
+    UPROPERTY() TObjectPtr<UBasicButton> ConfirmButton;
+    UPROPERTY() TArray<TObjectPtr<UBasicButton>> CandidateButtons;
+    int32 SelectedIndex = INDEX_NONE;
     bool bCommitted = false;
 };

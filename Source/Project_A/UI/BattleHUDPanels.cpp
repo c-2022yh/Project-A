@@ -16,18 +16,27 @@ int32 UBattleHUDWidget::PaintResult(const FGeometry& G,FSlateWindowElementList& 
     using namespace BattleHUDDraw;
     const auto* Mode=GetWorld()->GetAuthGameMode<AAutoBattleGameMode>();if(!Mode)return L;
     FPainter P{G,E,L,DesignScale,*Style};const float W=RegionRects[5].Right-RegionRects[5].Left;
-    P.Box(PanelRect(0,0,W,190),Style->Background,12,Style->Accent);
     const bool Finished=Mode->bManagedTestFinished||(!Mode->bEnableMainMapRoundTest&&Mode->CurrentPhase==EGamePhase::Victory);
+    P.Box(PanelRect(0,0,W,Finished?270.f:190.f),Style->Background,12,Style->Accent);
     const bool Defeated=Mode->bManagedDefeated||(!Mode->bEnableMainMapRoundTest&&Mode->CurrentPhase==EGamePhase::GameOver);
     const bool NextRound=!Mode->bEnableMainMapRoundTest&&Mode->CurrentPhase==EGamePhase::RoundClear;
-    const FString Title=Finished?TEXT("전체 라운드 클리어!"):FString::Printf(TEXT("%d라운드 %s"),Mode->CurrentRound,Defeated?TEXT("패배"):TEXT("클리어!"));
+    const FString Title=Finished?TEXT("승리!"):FString::Printf(TEXT("%d라운드 %s"),Mode->CurrentRound,Defeated?TEXT("패배"):TEXT("클리어!"));
     P.Text(Title,32,32,Style->ResultFonts.Title,Style->Accent);
+    if(Finished) P.Text(TEXT("모든 적을 토벌했습니다!"),32,78,Style->ResultFonts.Body);
     if(Defeated||Finished||NextRound)
     {
         const FSlateRect R=PanelRect(32,112,W-64,50);P.Box(R,Style->Card,7,Style->Outline);P.Text(NextRound?TEXT("다음 라운드"):TEXT("다시하기"),W*.5f-55,124,Style->ResultFonts.Button);
         FBattleHUDHit Hit;Hit.Region=EBattleHUDRegion::Result;Hit.Action=NextRound?EBattleHUDAction::StartCombat:EBattleHUDAction::Restart;Hit.Key=NextRound?TEXT("NextRound"):TEXT("Restart");Hit.Rect=R;AddHit(MoveTemp(Hit));
     }
     else P.Text(TEXT("다음 보상을 준비하고 있습니다."),32,112,Style->ResultFonts.Body,Muted);
+    if(Finished)
+    {
+        const FSlateRect R=PanelRect(32,182,W-64,50);
+        P.Box(R,Style->Card,7,Style->Outline);
+        P.Text(TEXT("타이틀 화면으로"),W*.5f-90,194,Style->ResultFonts.Button);
+        FBattleHUDHit Hit;Hit.Region=EBattleHUDRegion::Result;Hit.Action=EBattleHUDAction::ReturnToTitle;
+        Hit.Key=TEXT("ReturnToTitle");Hit.Rect=R;AddHit(MoveTemp(Hit));
+    }
     return P.Layer;
 }
 
@@ -71,8 +80,12 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
     const auto Button=[&](const TCHAR* Label,FVector2D Position,FVector2D Size,EBattleHUDAction Action,const TCHAR* Key,int32 Cost=-1)
     {
         const auto ButtonRect=PanelRect(Position.X,Position.Y,Size.X,Size.Y);
-        P.Box(ButtonRect,HoverKey==Key?Style->Card:Style->Background,6,Style->Outline);
-        const auto Lines=Wrap(Label,Size.X-20,Font(*Style,Style->ShopFonts.Button));
+        const bool Locked=Action==EBattleHUDAction::Lock&&Shop->IsShopLocked();
+        UTexture2D* LockIcon=Action==EBattleHUDAction::Lock?(Locked?Style->ShopLockIcon:Style->ShopUnlockIcon):nullptr;
+        P.Box(ButtonRect,HoverKey==Key?Style->Card:Style->Background,6,Locked?Style->Accent:Style->Outline);
+        const float IconSize=FMath::Min(32.f,static_cast<float>(Size.Y-12.f));
+        if(LockIcon)P.Icon(LockIcon,PanelRect(Position.X+Size.X-IconSize-8.f,Position.Y+(Size.Y-IconSize)*.5f,IconSize,IconSize),TEXT(""),Locked?Style->Accent:Style->Outline);
+        const auto Lines=Wrap(Label,Size.X-20-(LockIcon?IconSize+8.f:0.f),Font(*Style,Style->ShopFonts.Button));
         float Y=Position.Y+FMath::Max(6.f,static_cast<float>((Size.Y-(Cost>=0?26.f:0.f)-Lines.Num()*(Style->ShopFonts.Button+6.f))*.5));
         for(const auto& Line:Lines){P.Text(Line,Position.X+10,Y,Style->ShopFonts.Button);Y+=Style->ShopFonts.Button+6.f;}
         if(Cost>=0)P.Gold(Cost,Position.X+10,Position.Y+Size.Y-28,Style->ShopFonts.Button);

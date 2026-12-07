@@ -71,7 +71,7 @@ void AddMatchActions(UWidgetTree& Tree, UVerticalBox& Column, UUserWidget& Owner
     const FProjectMenuActions& Actions)
 {
     AddAction(Tree, Column, Owner, Theme, LOCTEXT("Restart", "다시하기"), Actions.Restart);
-    AddAction(Tree, Column, Owner, Theme, LOCTEXT("Title", "타이틀로"), Actions.ReturnToTitle);
+    AddAction(Tree, Column, Owner, Theme, LOCTEXT("Title", "타이틀 화면으로"), Actions.ReturnToTitle);
     AddAction(Tree, Column, Owner, Theme, LOCTEXT("Quit", "종료하기"), Actions.Quit);
 }
 }
@@ -113,9 +113,10 @@ void UGameResultScreen::Present(EProjectGameResult Result, int32 Round, int32 Cl
     else if (Result == EProjectGameResult::RoundDefeat)
         Heading->SetText(FText::Format(LOCTEXT("RoundDefeat", "{0}라운드 패배"), Round));
     else
-        Heading->SetText(bDefeat ? LOCTEXT("Defeat", "패배") : LOCTEXT("Victory", "승리"));
+        Heading->SetText(bDefeat ? LOCTEXT("Defeat", "패배") : LOCTEXT("Victory", "승리!"));
     Heading->SetColorAndOpacity(bDefeat ? FLinearColor(1.f, 0.35f, 0.3f) : UProjectUITheme::Gold);
     Summary->SetText(FText::Format(LOCTEXT("ClearedRounds", "클리어 라운드  {0} / {1}"), ClearedRounds, TotalRounds));
+    if (Result == EProjectGameResult::Victory) Summary->SetText(LOCTEXT("VictorySummary", "모든 적을 토벌했습니다!"));
     Backdrop->SetVisibility(bFinal ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     Buttons->SetVisibility(bFinal ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
     SetVisibility(bFinal ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible);
