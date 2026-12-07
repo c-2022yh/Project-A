@@ -44,6 +44,7 @@ public:
     void OnEvolvedImpact(ABattleUnitBase* Victim, const FUnitDamageResult& Result);
 
 protected:
+    virtual float GetAbilityPowerRatio() const { return 0.f; }
     virtual float GetSplashDamageRatio() const { return 0.f; }
     virtual int32 GetSplashRadius() const { return 0; }
 private:
@@ -54,6 +55,7 @@ private:
     bool bImpactProcessed = false;
     bool bStrikeEvolved = false;
     float StrikeDamageRatio = 0.f;
+    float StrikeAbilityPowerRatio = 0.f;
     float StrikeHealRatio = 0.f;
     int32 StrikeKillCredit = 1;
     float StrikeSplashRatio = 0.f;
@@ -67,12 +69,15 @@ class PROJECT_A_API UHeroAreaStrikeSkill : public UHeroStrikeSkill
     GENERATED_BODY()
 public:
     UHeroAreaStrikeSkill();
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hero Strike|Damage", meta=(ClampMin="0", ToolTip="용사 내려찍기의 추가 마법 피해 AP 계수. 1은 AP 100%. 물리 피해와 별도로 마법 저항력을 적용한다."))
+    float AbilityPowerRatio = 1.f;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hero Strike|Area", meta=(ClampMin="0", ClampMax="1"))
     float SplashDamageRatio = .5f;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hero Strike|Area", meta=(ClampMin="1", UIMax="2"))
     int32 SplashRadius = 1;
     virtual FUnitSkillDefinition BuildSettings() const override;
 protected:
+    virtual float GetAbilityPowerRatio() const override { return AbilityPowerRatio; }
     virtual float GetSplashDamageRatio() const override { return SplashDamageRatio; }
     virtual int32 GetSplashRadius() const override { return SplashRadius; }
 };

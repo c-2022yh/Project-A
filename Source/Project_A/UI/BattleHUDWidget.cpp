@@ -238,7 +238,10 @@ bool UBattleHUDWidget::FinishDragOverUI()
     if (!PC || !PC->IsUnitDragActive()) return false;
     float X=0.f,Y=0.f;
     if (PC->GetMousePosition(X,Y) && IsOverSaleArea(FVector2D(X,Y)))
-    { const bool Sold=PC->TrySellDraggedUnit(); if (!Sold) SetFeedback(TEXT("지금은 이 유닛을 방출할 수 없습니다.")); return Sold; }
+    {
+        if(const auto* Unit=PC->GetDraggedUnit();IsValid(Unit)&&Unit->bIsPartyHero){PC->CancelUnitDrag();return false;}
+        const bool Sold=PC->TrySellDraggedUnit(); if (!Sold) SetFeedback(TEXT("지금은 이 유닛을 방출할 수 없습니다.")); return Sold;
+    }
     PC->CancelUnitDrag(); return false;
 }
 FReply UBattleHUDWidget::PointerMove(EBattleHUDRegion Region,const FPointerEvent& E)

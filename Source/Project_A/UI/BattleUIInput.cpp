@@ -24,6 +24,7 @@ ABattleUnitBase* AAutoBattlePlayerController::GetDraggedUnit() const { return Dr
 bool AAutoBattlePlayerController::TrySellDraggedUnit()
 {
     ABattleUnitBase* Unit = DraggedUnit.Get();
+    if(IsValid(Unit)&&Unit->bIsPartyHero){CancelUnitDrag();return false;}
     if (!bUnitDragPending || !bIsUnitDragging || !IsUnitInteractionAllowed(Unit) || !IsDraggedUnitPlacementUnchanged())
     { CancelUnitDrag(); return false; }
     auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>();

@@ -119,7 +119,11 @@ namespace
         if (const auto* Area = Cast<UHeroAreaStrikeSkill>(Skill))
         {
             const double MainRatio = Ratio;
-            Add(TEXT("SECONDARY_DAMAGE"), AD * MainRatio * FMath::Clamp(Area->SplashDamageRatio, 0.f, 1.f));
+            const double MagicDamage = AP * FMath::Max(0.f, Area->AbilityPowerRatio);
+            Add(TEXT("MAGIC_DAMAGE"), MagicDamage);
+            Add(TEXT("AP_RATIO"), FMath::Max(0.f, Area->AbilityPowerRatio) * 100.f);
+            Add(TEXT("DAMAGE"), AD * MainRatio + MagicDamage);
+            Add(TEXT("SECONDARY_DAMAGE"), (AD * MainRatio + MagicDamage) * FMath::Clamp(Area->SplashDamageRatio, 0.f, 1.f));
             Add(TEXT("SPLASH_PERCENT"), FMath::Clamp(Area->SplashDamageRatio, 0.f, 1.f) * 100.f);
             Add(TEXT("SPLASH_RADIUS"), Area->SplashRadius);
         }
@@ -144,7 +148,11 @@ namespace
         if(Read(Two?TEXT("TwoStarHealingAt100AP"):TEXT("OneStarHealingAt100AP"),Ratio))
         {Add(TEXT("HEAL"),AP*Ratio/100.);Add(TEXT("AP_RATIO"),Ratio);Add(TEXT("AD_RATIO"),0);Add(TEXT("BASE"),0);}
         if(Read(Two?TEXT("TwoStarShieldAt100AP"):TEXT("OneStarShieldAt100AP"),Ratio))
-        {Add(TEXT("SHIELD"),AP*Ratio/100.);Add(TEXT("AP_RATIO"),Ratio);Add(TEXT("AD_RATIO"),0);Add(TEXT("BASE"),0);}
+        {
+            Add(TEXT("SHIELD"),AP*Ratio/100.);Add(TEXT("SHIELD_AP_RATIO"),Ratio);
+            // 피해와 보호막을 함께 쓰는 스킬의 피해 계수를 덮어쓰지 않는다.
+            if(!N.Contains(TEXT("DAMAGE"))){Add(TEXT("AP_RATIO"),Ratio);Add(TEXT("AD_RATIO"),0);Add(TEXT("BASE"),0);}
+        }
         if(Read(Two?TEXT("TwoStarHealingPerTickAt100AP"):TEXT("OneStarHealingPerTickAt100AP"),Ratio))
         {
             const double HealingAP=Skill->Settings.SkillId==TEXT("ImperialBlessing")?Unit->GetAbilityPowerWithoutPeriodicEffect(TEXT("ImperialBlessing")):AP;

@@ -349,7 +349,7 @@ int32 AAutoBattleGameMode::GetDeployedPlayerCount() const
 {
     int32 Count = 0;
     for (ABattleUnitBase* Unit : BattleUnits)
-        if (IsValid(Unit) && Unit->TeamType == EBattleTeam::Player && Unit->IsAlive() && Unit->bIsDeployed) ++Count;
+        if (IsValid(Unit) && Unit->TeamType == EBattleTeam::Player && Unit->bIsDeployed) ++Count;
     return Count;
 }
 int32 AAutoBattleGameMode::GetAliveTeamCount(EBattleTeam Team) const

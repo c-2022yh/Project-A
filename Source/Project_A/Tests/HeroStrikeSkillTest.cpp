@@ -319,17 +319,48 @@ bool FHeroAreaStrikeTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Area cast begins"),F.Begin());const int32 Id=F.Hero->ActiveActionId;
     Area->SplashDamageRatio=1.f; // 시전 중 바꿔도 이미 시작한 타격은 50%를 사용한다.
     TestTrue(TEXT("Area cast hits"),F.Hero->CommitSkillEffect(Id));
-    TestEqual(TEXT("Primary keeps original 200 percent AD"),F.Enemy->CurrentHP,920.f);
-    TestEqual(TEXT("Adjacent enemy receives half primary damage"),Near->CurrentHP,960.f);
+    TestEqual(TEXT("Primary receives 200 percent AD plus 100 percent AP"),F.Enemy->CurrentHP,820.f);
+    TestEqual(TEXT("Adjacent enemy receives half of both damage types"),Near->CurrentHP,910.f);
     TestEqual(TEXT("Outside enemy is untouched"),Far->CurrentHP,1000.f);
     TestEqual(TEXT("Allies inside radius are untouched"),Ally->CurrentHP,1000.f);
-    TestEqual(TEXT("Only primary health damage heals"),F.Hero->CurrentHP,116.f);
+    TestEqual(TEXT("Only primary combined health damage heals"),F.Hero->CurrentHP,136.f);
     TestFalse(TEXT("Duplicate notify is rejected"),F.Hero->CommitSkillEffect(Id));
-    TestEqual(TEXT("Duplicate notify cannot apply splash again"),Near->CurrentHP,960.f);
+    TestEqual(TEXT("Duplicate notify cannot apply splash again"),Near->CurrentHP,910.f);
     Area->SplashDamageRatio=.5f;
     const FString Tooltip=SkillTooltipFormatter::Format(F.Hero,Area,Area->Description.ToString());
     TestFalse(TEXT("Area tooltip resolves its placeholders"),Tooltip.Contains(TEXT("{")));
-    TestTrue(TEXT("Tooltip shows half damage and double kill credit"),Tooltip.Contains(TEXT("40"))&&Tooltip.Contains(TEXT("총 2회")));
+    TestTrue(TEXT("Tooltip shows physical and magical damage and double kill credit"),Tooltip.Contains(TEXT("80"))&&Tooltip.Contains(TEXT("100"))&&Tooltip.Contains(TEXT("총 2회")));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroHybridDamageTest, "ProjectA.Unit.HeroStrike.HybridMitigationAndMagicKill",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FHeroHybridDamageTest::RunTest(const FString& Parameters)
+{
+    using namespace HeroStrikeTests;
+    for (const float MR : {0.f, 100.f})
+    {
+        FFixture F(1,false,false,1000,1,0,false,UHeroAreaStrikeSkill::StaticClass());
+        auto* Area=CastChecked<UHeroAreaStrikeSkill>(F.Skill());
+        Area->AbilityPowerRatio=2.f;
+        F.Enemy->FinalStats.Armor=100.f; F.Enemy->FinalStats.MagicResistance=MR;
+        TestTrue(TEXT("Hybrid cast starts"),F.Begin());
+        Area->AbilityPowerRatio=9.f; // 시작한 시전의 계수는 고정한다.
+        TestTrue(TEXT("Hybrid impact commits"),F.Hero->CommitSkillEffect(F.Hero->ActiveActionId));
+        const float Expected=MR==0.f?240.f:140.f;
+        TestEqual(TEXT("AD damage uses armor; AP damage uses magic resistance"),F.Enemy->CurrentHP,1000.f-Expected);
+        TestEqual(TEXT("Both primary health damage components heal"),F.Hero->CurrentHP,100.f+Expected*.2f);
+        TestFalse(TEXT("Duplicate hybrid notify is rejected"),F.Hero->CommitSkillEffect(F.Hero->ActiveActionId));
+    }
+    {
+        FFixture F(1,false,false,1000,1,0,true,UHeroAreaStrikeSkill::StaticClass());
+        F.Enemy->CurrentHP=120.f;
+        TestTrue(TEXT("Magic component finishes target surviving physical hit"),F.Strike());
+        TestFalse(TEXT("Target is dead"),F.Enemy->IsAlive());
+        TestEqual(TEXT("Magic last hit grants two credits exactly once"),
+            CastChecked<UHeroGrowthPassiveSkill>(F.Hero->GetEquippedSkills()[1])->TotalParticipations,2);
+        TestEqual(TEXT("Overkill excluded from combined healing"),F.Hero->CurrentHP,124.f);
+    }
     return true;
 }
 

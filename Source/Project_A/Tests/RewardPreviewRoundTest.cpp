@@ -9,6 +9,10 @@
 #include "../UI/UnitStatusWidget.h"
 #include "../Skills/HeroGrowthPassiveSkill.h"
 #include "../Skills/HeroEvolutionComponent.h"
+#include "../Shop/ShopTransactionManager.h"
+#include "../Shop/ShopManager.h"
+#include "../Shop/ItemManager.h"
+#include "../Shop/Tests/TestPlacement.h"
 #include "TimerManager.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
@@ -62,7 +66,10 @@ bool FRewardPreviewRoundTest::RunTest(const FString& Parameters)
     auto* PreviousEnemy=Spawn(EBattleTeam::Enemy,5,0);
     Mode->ManagedEncounterId=FGuid::NewGuid();
     if(!TestTrue(TEXT("Capture completed battle participants"),Mode->CaptureManagedUnits()))return false;
-    Ally->CurrentHP=10.f;
+    Ally->StartCombat();
+    FUnitDamageRequest Lethal;Lethal.RawDamage=10000.f;Ally->ReceiveDamage(Lethal);
+    TestEqual(TEXT("Dead deployed ally still occupies deployment population"),Mode->GetDeployedPlayerCount(),1);
+    TestEqual(TEXT("Alive team count still excludes dead ally"),Mode->GetAliveTeamCount(EBattleTeam::Player),0);
     Mode->ChangePhase(EGamePhase::RoundClear);
     if(!TestTrue(TEXT("Prepare preview"),Mode->PrepareManagedRewardPreview(1)))return false;
     TestEqual(TEXT("Reward source remains completed round"),Mode->CurrentRound,1);
@@ -92,14 +99,31 @@ bool FRewardPreviewRoundTest::RunTest(const FString& Parameters)
     Ally->bIsPartyHero = true;
     auto* Growth = CastChecked<UHeroGrowthPassiveSkill>(Ally->GetEquippedSkills()[0]);
     Growth->RequiredParticipations=1; Growth->TotalParticipations=1; Growth->NextUnitRow=TEXT("Evolved");
-    TestTrue(TEXT("Evolution defers the reward opening"), Mode->BeginHeroEvolutionBeforeReward(1, FGuid::NewGuid()));
+    auto* Transactions=World->SpawnActor<AShopTransactionManager>();
+    Transactions->Shop=World->SpawnActor<AShopManager>();
+    Transactions->Roster=World->SpawnActor<ARosterManager>();
+    Transactions->Items=World->SpawnActor<AItemManager>();
+    auto* Placement=NewObject<UTestPlacement>(Transactions->Roster);
+    Transactions->Roster->Placement.SetObject(Placement);Transactions->Roster->Placement.SetInterface(Placement);
+    Mode->MainMapShop=Transactions;Mode->bManagedBridgeReady=true;
+    FAutoBattleRoundDefinition Completed;
+    for(int32 Amount=1;Amount<=4;++Amount){FRewardOffer Reward;Reward.Kind=ERewardKind::Gold;Reward.GoldAmount=Amount;Completed.RewardPool.Add(Reward);}
+    Rounds->AddRow(TEXT("R1"),Completed);
+    Flow->CurrentPhase=4;Flow->bAwaitingReward=true;Flow->RewardRequestId=FGuid::NewGuid();
+    Mode->ManagedRewardRequested(1,Flow->RewardRequestId);
+    TestEqual(TEXT("Reward cards exist before evolution completes"),Transactions->Shop->GetRewards().Num(),4);
+    const int32 RewardRevision=Transactions->Shop->GetRewardRevision();
     TestTrue(TEXT("Evolution blocks interaction"), Mode->IsHeroEvolutionBlocking());
     TestTrue(TEXT("Transactions see settlement during evolution"), Mode->GetShopMatchState_Implementation().Phase==EShopPhase::Settlement);
     TestFalse(TEXT("Combat cannot start during evolution"), Mode->ValidatePartyHeroDeployment());
+    TestTrue(TEXT("Reward selection is rejected during evolution"),Transactions->RequestReward(0,RewardRevision)==ETransactionResult::WrongPhase);
     ++GFrameCounter;
     World->GetTimerManager().Tick(.1f);
     TestEqual(TEXT("Deferred evolution applies the row"), Ally->UnitID, FName(TEXT("Evolved")));
     TestFalse(TEXT("Successful evolution releases its progression gate"), Mode->IsHeroEvolutionBlocking());
+    TestTrue(TEXT("Reward selection resumes after evolution"),Mode->GetShopMatchState_Implementation().Phase==EShopPhase::RewardSelection);
+    TestEqual(TEXT("Evolution never redraws the opened reward cards"),Transactions->Shop->GetRewardRevision(),RewardRevision);
+    TestTrue(TEXT("Reward can be selected after evolution"),Transactions->RequestReward(0,RewardRevision)==ETransactionResult::Success);
     return true;
 }
 #endif

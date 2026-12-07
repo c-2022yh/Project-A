@@ -1,5 +1,13 @@
 # 견습 용사 액티브: 직접 내려찍기와 흡혈
 
+## 용사 혼합 피해 (2026-12-08)
+
+`UHeroAreaStrikeSkill` / `/Game/BluePrints/Units/Cost1/ApprenticeHero/BP_Skill_HeroAreaStrike`는 기존 AD 물리 피해에 `Ability Power Ratio`만큼의 AP 마법 피해를 추가한다. 기본 AP 계수는 1(100%)이다. 견습 용사의 `UHeroStrikeSkill`에는 AP 피해를 추가하지 않는다.
+
+물리 피해는 방어력, 마법 피해는 마법 저항력으로 각각 계산한다. 한 시전에서 치명타는 한 번만 판정하며 두 피해가 그 결과를 공유한다. 주변 피해에도 각 피해에 `Splash Damage Ratio`를 곱한다. 주 대상의 실제 체력 피해 합계만 회복하고 주변 피해는 회복하지 않는다. 물리 피해로 이미 죽은 적에게 마법 피해를 중복 적용하지 않으며 어느 피해로 처치하든 스킬 막타 관여 2회 규칙을 유지한다. AP 계수와 광역 비율은 시전 시작 시 고정한다.
+
+추가 검사: `ProjectA.Unit.HeroStrike.HybridMitigationAndMagicKill`.
+
 2026-11-28 사용자 변경 결정: 다음 평타 강화 대신 스킬 자체로 내려찍어 피해를 준다.
 검 발광은 시전 시작부터 타격까지 유지하고 취소/불발/사망/전투 종료에도 정리한다.
 

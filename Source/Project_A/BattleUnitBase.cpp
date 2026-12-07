@@ -633,6 +633,7 @@ void ABattleUnitBase::StartCombat()
     for (UUnitSkillBase* Instance : SkillInstances) Instance->ResetRuntime();
     BasicAttackCount = BasicHitCount = 0; AttackCooldown = RetargetTimer = BlockedSeconds = 0.f;
     UnreachableTargets.Empty(); CurrentTarget = nullptr;
+    TauntSource.Reset(); TauntRemaining = 0.f;
     CurrentHP = FinalStats.MaxHealth;
     RecalculateStats(); CurrentHP = FinalStats.MaxHealth; CurrentMana = UsesMana() ? FinalStats.StartMana : 0.f;
     RefreshShieldTotal(); OnHealthChanged.Broadcast(this); OnManaChanged.Broadcast(this);
@@ -648,6 +649,7 @@ void ABattleUnitBase::StopCombat()
     if (SkillPresentation) SkillPresentation->Clear();
     DamageContributors.Empty();
     CancelAction(); CurrentTarget = nullptr;
+    TauntSource.Reset(); TauntRemaining = 0.f;
     // 전원 정지 후 준비 위치를 복구할 수 있게 전투 타일 점유를 먼저 반환한다.
     if (bWasInCombat)
     {
@@ -753,6 +755,7 @@ void ABattleUnitBase::Die(const FUnitDamageRequest* KillingDamage)
 {
     if (bIsDead) return;
     bIsDead = true; CurrentHP = 0.f;
+    TauntSource.Reset(); TauntRemaining = 0.f;
     StopVictoryPresentation();
     RefreshStatusPresentation();
     if (SkillPresentation) SkillPresentation->Clear();
@@ -827,6 +830,25 @@ void ABattleUnitBase::RefreshShieldTotal()
     OnShieldChanged.Broadcast(this);
     if (SkillPresentation) SkillPresentation->RefreshStates();
 }
+ABattleUnitBase* ABattleUnitBase::GetTauntSource() const
+{
+    ABattleUnitBase* Source = TauntSource.Get();
+    return bInCombat && IsAlive() && TauntRemaining > 0.f && IsEnemyAttackTarget(Source) ? Source : nullptr;
+}
+
+bool ABattleUnitBase::ApplyTaunt(ABattleUnitBase* Source, float Duration)
+{
+    if (!bInCombat || !IsAlive() || !IsEnemyAttackTarget(Source) || Source->GetWorld() != GetWorld()
+        || Positive(Duration) <= 0.f) return false;
+    // 나중에 적중한 도발이 대상을 교체한다. 이미 시작한 스킬/발사된 투사체는 취소하지 않는다.
+    TauntSource = Source;
+    TauntRemaining = Positive(Duration);
+    if (ActionState == EUnitActionState::Moving || ActionState == EUnitActionState::BasicAttack) CancelAction();
+    UnreachableTargets.Reset(); RetargetTimer = 0.f;
+    FindTarget();
+    return true;
+}
+
 bool ABattleUnitBase::AddShield(FName EffectId, float Amount, float Duration)
 {
     if (!bInCombat || !IsAlive() || EffectId.IsNone() || Positive(Amount) <= 0.f || Positive(Duration) <= 0.f) return false;
@@ -1354,6 +1376,16 @@ void ABattleUnitBase::Tick(float DeltaSeconds)
     if (!bInCombat || !IsAlive()) return;
     AttackCooldown = FMath::Max(0.f, AttackCooldown - DeltaSeconds);
     RetargetTimer = FMath::Max(0.f, RetargetTimer - DeltaSeconds);
+    if (TauntRemaining > 0.f)
+    {
+        TauntRemaining = FMath::Max(0.f, TauntRemaining - DeltaSeconds);
+        if (!GetTauntSource())
+        {
+            TauntSource.Reset(); TauntRemaining = 0.f;
+            UnreachableTargets.Reset(); RetargetTimer = 0.f;
+            FindTarget();
+        }
+    }
     TickAction(DeltaSeconds);
     if (bInCombat && IsAlive()) Think();
 }
@@ -1388,12 +1420,13 @@ bool ABattleUnitBase::IsInRange(const ABattleUnitBase* Target, int32 Range) cons
 void ABattleUnitBase::FindTarget()
 {
     ABattleUnitBase* OldTarget = CurrentTarget;
-    CurrentTarget = nullptr;
+    ABattleUnitBase* ForcedTarget = GetTauntSource();
+    CurrentTarget = ForcedTarget;
     const bool bCompareRoutes = Definition.BasicAttack.Delivery == EUnitAttackDelivery::Melee && IsValid(BoardManager);
     int32 BestSteps = MAX_int32;
     int32 BestDistance = MAX_int32;
     TArray<ABoardTile*> Path;
-    for (int32 Index = 0; Index < CombatRoster.Num(); ++Index)
+    for (int32 Index = 0; !ForcedTarget && Index < CombatRoster.Num(); ++Index)
     {
         ABattleUnitBase* Unit = CombatRoster[Index];
         if (!IsEnemyAttackTarget(Unit)) continue;
@@ -1428,6 +1461,7 @@ void ABattleUnitBase::FindTarget()
 void ABattleUnitBase::Think()
 {
     if (IsStunned() || ActionState != EUnitActionState::Idle) return;
+    if (ABattleUnitBase* ForcedTarget = GetTauntSource(); ForcedTarget && CurrentTarget != ForcedTarget) FindTarget();
     if (!IsEnemyAttackTarget(CurrentTarget))
     {
         if (!CurrentTarget && RetargetTimer > 0.f) return;

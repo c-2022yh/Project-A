@@ -273,7 +273,6 @@ void AAutoBattleGameMode::ManagedRewardRequested(int32 CompletedRoundNumber, FGu
         ManagedError(TEXT("Could not restore participants for rewards"));
         return;
     }
-    if (BeginHeroEvolutionBeforeReward(CompletedRoundNumber, RewardRequestId)) return;
     PendingShopRewardId = RewardRequestId;
     if (!MainMapShop->OpenRewards())
     {
@@ -281,6 +280,8 @@ void AAutoBattleGameMode::ManagedRewardRequested(int32 CompletedRoundNumber, FGu
         ManagedError(TEXT("Shop could not open the requested rewards"));
         return;
     }
+    // 보상 카드를 먼저 확정한다. 진화 중에는 거래 단계가 Settlement로 잠기지만 카드는 표시한다.
+    if (BeginHeroEvolutionBeforeReward(CompletedRoundNumber, RewardRequestId)) return;
     StatusMessage = FString::Printf(TEXT("Round %d: choose a reward and prepare."), GetDisplayedRound());
     SetBattleHUDHiddenForResult(true);
     UE_LOG(LogTemp, Display, TEXT("MAINMAP_SHOP_REWARD_OPEN: round=%d"), CompletedRoundNumber);

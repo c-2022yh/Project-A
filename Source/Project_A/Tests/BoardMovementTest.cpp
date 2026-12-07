@@ -79,6 +79,81 @@ namespace BoardMovementTests
     };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUnitTauntTest, "ProjectA.Unit.Taunt.TargetLifecycle",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FUnitTauntTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    FFixture F;
+    F.Board->GetTile(2, 2)->TeamType = EBoardTileTeam::Enemy;
+    F.Board->GetTile(2, 1)->TeamType = EBoardTileTeam::Player;
+    F.Board->GetTile(5, 4)->TeamType = EBoardTileTeam::Player;
+    auto* Victim = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(2, 2));
+    auto* Near = F.Spawn(EBattleTeam::Player, F.Board->GetTile(2, 1));
+    auto* Knight = F.Spawn(EBattleTeam::Player, F.Board->GetTile(5, 4));
+    if (!Victim || !Near || !Knight) return false;
+    for (auto* Unit : {Victim, Near, Knight}) Unit->StartCombat();
+    Victim->CurrentTarget = Near;
+    TestFalse(TEXT("Friendly taunt rejected"), Victim->ApplyTaunt(Victim, 3.f));
+    TestFalse(TEXT("Zero duration rejected"), Victim->ApplyTaunt(Knight, 0.f));
+    TestTrue(TEXT("Enemy taunt accepted"), Victim->ApplyTaunt(Knight, 3.f));
+    TestTrue(TEXT("Taunt immediately overrides a nearer enemy"), Victim->CurrentTarget == Knight);
+    Victim->Tick(0.01f);
+    TestTrue(TEXT("Normal path comparison cannot overwrite taunt"), Victim->CurrentTarget == Knight);
+    TestTrue(TEXT("Taunted enemy moves toward caster"), F.Reservation(Victim) != nullptr);
+    Victim->ApplyTaunt(Near, 1.f);
+    TestTrue(TEXT("Latest taunt replaces source and releases previous move reservation"),
+        Victim->GetTauntSource() == Near && !F.Reservation(Victim));
+    Victim->Tick(1.1f);
+    TestNull(TEXT("Taunt expires"), Victim->GetTauntSource());
+    TestTrue(TEXT("Expiry selects a nearby enemy rather than restoring old source"), Victim->CurrentTarget == Near);
+    Victim->ApplyTaunt(Knight, 3.f);
+    FUnitDamageRequest Kill; Kill.RawDamage = 100000.f; Kill.Type = EUnitDamageType::TrueDamage;
+    Knight->ReceiveDamage(Kill);
+    Victim->Tick(0.01f);
+    TestNull(TEXT("Dead taunter is immediately invalid"), Victim->GetTauntSource());
+    TestTrue(TEXT("Surviving enemy becomes target after taunter dies"), Victim->CurrentTarget == Near);
+    Victim->ApplyTaunt(Near, 3.f);
+    Victim->StopCombat();
+    TestNull(TEXT("Combat stop clears taunt"), Victim->GetTauntSource());
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FJudgmentShieldTest, "ProjectA.Unit.DirectionalMelee.JudgmentShield",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FJudgmentShieldTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    for (const int32 Stars : {1, 2})
+    {
+    FFixture F;
+    ABoardTile* Origin = F.Board->GetTile(2, 2);
+    ABoardTile* Front = F.Board->GetTileByHex(Origin->HexQ + 1, Origin->HexR);
+    Origin->TeamType = EBoardTileTeam::Player; Front->TeamType = EBoardTileTeam::Enemy;
+    auto* Caster = F.Spawn(EBattleTeam::Player, Origin, 100.f, UDarkKnightJudgmentSkill::StaticClass());
+    auto* Enemy = F.Spawn(EBattleTeam::Enemy, Front);
+    if (!Caster || !Enemy) return false;
+    Caster->SetStarLevel(Stars);
+    Caster->StartCombat(); Enemy->StartCombat();
+    Caster->FinalStats.AbilityPower = 175.f;
+    auto* Skill = CastChecked<UDarkKnightJudgmentSkill>(Caster->GetEquippedSkills()[0]);
+    Skill->OneStarShieldAt100AP = 300.f; Skill->TwoStarShieldAt100AP = 500.f; Skill->ShieldSeconds = 2.f;
+    const float ExpectedShield = Stars == 2 ? 875.f : 525.f;
+    Skill->ShieldPresentation.Glow.Strength = 1.f;
+    Caster->CurrentTarget = Enemy; Caster->GainMana(80.f);
+    if (!TestTrue(TEXT("Judgment begins"), Caster->TryCastSkill())) return false;
+    TestEqual(TEXT("Shield uses current AP and per-star BP coefficient"), Caster->CurrentShield, ExpectedShield);
+    FUnitDamageRequest Kill; Kill.RawDamage = 100000.f; Enemy->ReceiveDamage(Kill);
+    Caster->CommitSkillEffect(Caster->ActiveActionId); Caster->FinishAction(Caster->ActiveActionId);
+    TestEqual(TEXT("Shield remains even when strike has no surviving victims"), Caster->CurrentShield, ExpectedShield);
+    TestEqual(TEXT("Shield visual survives end of cast"), Caster->SkillPresentation->GetActiveStateVisualCount(), 1);
+    Caster->Tick(2.01f);
+    TestEqual(TEXT("Shield expires at configured duration"), Caster->CurrentShield, 0.f);
+    TestEqual(TEXT("Shield visual clears with shield"), Caster->SkillPresentation->GetActiveStateVisualCount(), 0);
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectionalMeleeSkillTest, "ProjectA.Unit.DirectionalMelee.LockedCastTiles",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FDirectionalMeleeSkillTest::RunTest(const FString& Parameters)
@@ -141,6 +216,11 @@ bool FDirectionalMeleeSkillTest::RunTest(const FString& Parameters)
         TestEqual(TEXT("Behind primary tile"), BackUnit->CurrentHP, bSpear ? 860.f : 1000.f);
         if (bDarkKnight)
         {
+            TestEqual(TEXT("Judgment grants AP shield at cast start"), Caster->CurrentShield,
+                Caster->FinalStats.AbilityPower * 2.f);
+            TestTrue(TEXT("All surviving judgment victims are taunted, outside tile is not"),
+                FrontUnit->GetTauntSource() == Caster && LeftUnit->GetTauntSource() == Caster
+                && RightUnit->GetTauntSource() == Caster && !BackUnit->GetTauntSource());
             TestEqual(TEXT("Each judgment victim gets exactly one impact, duplicate notify ignored"),JudgmentImpacts,3);
             TestEqual(TEXT("Judgment impact sound plays once for three victims"),JudgmentSounds,1);
             TestTrue(TEXT("Judgment stuns only its three occupied tiles"),

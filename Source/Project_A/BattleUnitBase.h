@@ -196,6 +196,9 @@ public:
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") float ReceiveHealing(float Amount, ABattleUnitBase* Healer);
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") float GainMana(float Amount);
     UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool AddShield(FName EffectId, float Amount, float Duration);
+    // 도발은 일반 공격 대상을 강제한다. 이미 시작한 스킬의 고유 타깃 선택은 유지한다.
+    UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool ApplyTaunt(ABattleUnitBase* Source, float Duration);
+    UFUNCTION(BlueprintPure, Category="Unit|Effects") ABattleUnitBase* GetTauntSource() const;
     UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool AddModifier(FName EffectId, const FUnitStatModifier& Modifier, float Duration);
     UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool RemoveEffect(FName EffectId);
     UFUNCTION(BlueprintPure, Category="Unit|Effects") float GetPeriodicDamageRemaining(FName EffectId) const;
@@ -318,6 +321,8 @@ private:
     // 값은 기여자의 전투 세대이며 라운드를 떠났다가 재참가한 같은 Actor를 구분한다.
     TMap<TWeakObjectPtr<ABattleUnitBase>, int32> DamageContributors;
     TSet<int32> UnreachableTargets;
+    TWeakObjectPtr<ABattleUnitBase> TauntSource;
+    float TauntRemaining = 0.f;
     TMap<FName, float> GrowthThisCombat;
     TWeakObjectPtr<ABattleUnitBase> ActionTarget;
     UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveStunMontage = nullptr;

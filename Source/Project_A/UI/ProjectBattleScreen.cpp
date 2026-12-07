@@ -366,13 +366,16 @@ void UProjectBattleScreen::QuitGame()
 void UProjectBattleScreen::Refresh(const FShopMatchState& Match)
 {
     const bool bReady = IsValid(Transactions) && Match.Phase != EShopPhase::Inactive && Match.Phase != EShopPhase::Finished;
-    Show(ShopFrame, bReady && Match.Phase != EShopPhase::RewardSelection);
-    Show(RewardFrame, bReady && Match.Phase == EShopPhase::RewardSelection);
+    const auto* Mode=GetWorld()->GetAuthGameMode<AAutoBattleGameMode>();
+    FShopMatchState DisplayMatch=Match;
+    if(bReady&&Mode&&Mode->IsHeroEvolutionBlocking()&&!Transactions->Shop->GetRewards().IsEmpty())DisplayMatch.Phase=EShopPhase::RewardSelection;
+    Show(ShopFrame, bReady && DisplayMatch.Phase != EShopPhase::RewardSelection);
+    Show(RewardFrame, bReady && DisplayMatch.Phase == EShopPhase::RewardSelection);
     Show(InventoryFrame, bReady);
     Show(UnitFrame, bReady && RenderedUnit.IsValid());
     if (!bReady) return;
     RefreshShop(Match);
-    RefreshRewards(Match);
+    RefreshRewards(DisplayMatch);
     RefreshInventory(Match);
     RefreshUnit(Match);
 }
@@ -490,6 +493,7 @@ void UProjectBattleScreen::RefreshRewards(const FShopMatchState& Match)
             Stack(*Body, Stars, 3);
         }
         Button->SetBody(Body);
+        if(const auto* Mode=GetWorld()->GetAuthGameMode<AAutoBattleGameMode>();Mode&&Mode->IsHeroEvolutionBlocking())Button->SetIsEnabled(false);
         Row(*Rewards, Sized(*WidgetTree, Button, 146.f, 82.f));
     }
 }

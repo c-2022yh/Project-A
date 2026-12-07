@@ -33,7 +33,7 @@ namespace BattleUIData
             {TEXT("RapidFire"),{TEXT("속사"),TEXT("일정 시간 공격 속도가 증가합니다.")}},
             {TEXT("HeroStrike"),{TEXT("내려찍기"),TEXT("강력한 내려찍기로 물리 피해를 주고 실제 체력 피해의 일부를 회복합니다. 진화 시 타격이 강화됩니다.")}},
             {TEXT("HeroGrowth"),{TEXT("용사의 성장"),TEXT("전투 중 성장 조건을 달성하면 진화합니다.")}},
-            {TEXT("HeroAreaStrike"),{TEXT("충격의 내려찍기"),TEXT("현재 적과 주변 적에게 물리 피해를 줍니다. 주 대상에게 준 실제 체력 피해 일부를 회복합니다.")}},
+            {TEXT("HeroAreaStrike"),{TEXT("충격의 내려찍기"),TEXT("현재 적과 주변 적에게 공격력 비례 물리 피해와 주문력 비례 마법 피해를 줍니다. 주 대상에게 준 실제 체력 피해 일부를 회복합니다.")}},
             {TEXT("HeroFinalGrowth"),{TEXT("용사의 각성"),TEXT("더 많은 적의 처치에 관여하여 성장합니다. 전투 종료 후 흑기사 또는 룬 검사로 최종 진화합니다.")}},
             {TEXT("RaiderAmbush"),{TEXT("급습"),TEXT("그림자로 사라졌다가 대상 근처에 나타나 강한 일격을 가합니다.")}},
             {TEXT("BerserkerRage"),{TEXT("광전사"),TEXT("잃은 체력에 따라 공격 속도가 증가하며 기본 공격으로 준 실제 체력 피해의 일부를 회복합니다.")}},
@@ -46,7 +46,7 @@ namespace BattleUIData
             {TEXT("ImperialBlessing"),{TEXT("전투의 축복"),TEXT("아군 전체의 공격력과 주문력을 강화하고 지속적으로 체력을 회복시킵니다.")}},
             {TEXT("ThunderMageLightning"),{TEXT("낙뢰"),TEXT("대상에게 마법 피해를 입히고 기절시킵니다.")}},
             {TEXT("SpearmanPiercingThrust"),{TEXT("관통 찌르기"),TEXT("정면의 적과 그 뒤 한 칸의 적을 관통하여 물리 피해를 입힙니다.")}},
-            {TEXT("DarkKnightJudgment"),{TEXT("단죄"),TEXT("정면과 양옆의 적에게 물리 피해를 입히고 기절시킵니다.")}},
+        {TEXT("DarkKnightJudgment"),{TEXT("단죄"),TEXT("시전 시 주문력에 비례한 보호막을 얻습니다. 정면과 양옆의 적에게 물리 피해를 입히고 기절시키며, 자신을 공격하도록 도발합니다.")}},
             {TEXT("AssassinShadowStrike"),{TEXT("그림자 습격"),TEXT("그림자로 사라져 먼 적에게 접근한 뒤 공격합니다.")}},
             {TEXT("BishopVictoryBlessing"),{TEXT("승리의 축복"),TEXT("아군 전체에게 강화 효과를 부여합니다.")}},
             {TEXT("Elementalist"),{TEXT("원소 마법"),TEXT("원소 마법으로 적을 공격합니다. 진화와 현재 형태에 따라 사용 효과가 달라집니다.")}},
@@ -102,6 +102,7 @@ namespace BattleUIData
         {
             bool Evolved=false;for(const auto* Other:Unit->GetEquippedSkills())if(const auto* Growth=Cast<UHeroGrowthPassiveSkill>(Other))Evolved=Growth->bEvolved;
             Lines.Add(FString::Printf(TEXT("물리 피해: %.0f\n실제 체력 피해의 %g%% 회복"),AD*(Evolved?S->EvolvedAttackDamageRatio:S->AttackDamageRatio),S->HealthDamageHealRatio*100));
+            if(const auto* Area=Cast<UHeroAreaStrikeSkill>(Skill))Lines.Add(FString::Printf(TEXT("추가 마법 피해: %.0f"),Unit->FinalStats.AbilityPower*Area->AbilityPowerRatio));
         }
         if(const auto* S=Cast<UHeroGrowthPassiveSkill>(Skill))Lines.Add(FString::Printf(TEXT("누적 처치 관여: %d / %d\n%s"),S->TotalParticipations,S->RequiredParticipations,S->bEvolved?TEXT("진화 완료"):S->IsA<UHeroFinalGrowthPassiveSkill>()?TEXT("전투 종료 후 최종 진화 선택"):TEXT("전투 종료 후 진화 조건 확인")));
         if(const auto* S=Cast<UBerserkerRageSkill>(Skill))Lines.Add(FString::Printf(TEXT("체력 1%% 손실당 공속 +%g%%\n최대 공속 +%g%%\n평타 체력 피해의 %g%% 회복"),S->AttackSpeedPerMissingHealth,S->MaxAttackSpeedBonus*100,S->BasicAttackLifestealRatio*100));

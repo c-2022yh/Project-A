@@ -32,7 +32,8 @@ bool UHeroStrikeSkill::CanUse_Implementation(ABattleUnitBase* Target) const
     if (!Super::CanUse_Implementation(Target) || !OwnerUnit->IsEnemyAttackTarget(Target)
         || ABattleUnitBase::HexDistance(OwnerUnit->CurrentTile, Target->CurrentTile) > 1) return false;
     const float Ratio = IsOwnerEvolved() ? EvolvedAttackDamageRatio : AttackDamageRatio;
-    return FMath::IsFinite(Ratio) && Ratio > 0.f;
+    return (FMath::IsFinite(Ratio) && Ratio > 0.f)
+        || (FMath::IsFinite(GetAbilityPowerRatio()) && GetAbilityPowerRatio() > 0.f);
 }
 
 bool UHeroStrikeSkill::IsOwnerEvolved() const
@@ -50,6 +51,7 @@ void UHeroStrikeSkill::BeginCast(int32 ActionId)
     bStrikeExecuted = bImpactProcessed = false;
     bStrikeEvolved = IsOwnerEvolved();
     StrikeDamageRatio = bStrikeEvolved ? EvolvedAttackDamageRatio : AttackDamageRatio;
+    StrikeAbilityPowerRatio = FMath::IsFinite(GetAbilityPowerRatio()) ? FMath::Max(0.f, GetAbilityPowerRatio()) : 0.f;
     StrikeHealRatio = FMath::IsFinite(HealthDamageHealRatio) ? FMath::Clamp(HealthDamageHealRatio, 0.f, 1.f) : 0.f;
     StrikeKillCredit = FMath::Max(1, SkillKillParticipationCredit);
     StrikeSplashRatio = FMath::IsFinite(GetSplashDamageRatio()) ? FMath::Clamp(GetSplashDamageRatio(), 0.f, 1.f) : 0.f;
@@ -99,11 +101,32 @@ void UHeroStrikeSkill::ApplyImpact_Implementation(const FUnitSkillDefinition& Co
     Damage.Victim = Target;
     Damage.Type = EUnitDamageType::Physical;
     Damage.RawDamage = OwnerUnit->FinalStats.AttackDamage * StrikeDamageRatio;
+    const float MagicDamage = OwnerUnit->FinalStats.AbilityPower * StrikeAbilityPowerRatio;
     Damage.DamageId = FGuid::NewGuid();
     // 직접 스킬로 바뀌어도 기존 치명타 확률/배율은 한 번만 적용한다.
     Damage.bCritical = FMath::FRand() < OwnerUnit->FinalStats.CriticalChance;
     if (Damage.bCritical) Damage.OffenseMultiplier *= OwnerUnit->FinalStats.CriticalMultiplier;
-    const FUnitDamageResult Result = Target->ReceiveDamage(Damage);
+    // 두 피해는 각각 방어력/마법 저항력을 적용한다. 치명타는 한 번 판정하고 연출·회복은 합산한다.
+    const auto ApplyHybridHit = [this, &Damage, MagicDamage, &Context](ABattleUnitBase* Victim, float Scale)
+    {
+        FUnitDamageResult Total;
+        for (const EUnitDamageType Type : {EUnitDamageType::Physical, EUnitDamageType::Magical})
+        {
+            if (!IsValid(OwnerUnit) || !OwnerUnit->IsAlive() || !OwnerUnit->bInCombat
+                || !OwnerUnit->IsEnemyTarget(Victim) || StrikeActionId != Context.ActionId) break;
+            FUnitDamageRequest Hit = Damage;
+            Hit.Victim = Victim; Hit.Type = Type;
+            Hit.RawDamage = (Type == EUnitDamageType::Physical ? Damage.RawDamage : MagicDamage) * Scale;
+            if (Hit.RawDamage <= 0.f) continue;
+            Hit.DamageId = FGuid::NewGuid();
+            const auto Part = Victim->ReceiveDamage(Hit);
+            Total.bApplied |= Part.bApplied; Total.bCritical |= Part.bCritical; Total.bKilled |= Part.bKilled;
+            Total.MitigatedDamage += Part.MitigatedDamage;
+            Total.ShieldDamage += Part.ShieldDamage; Total.HealthDamage += Part.HealthDamage;
+        }
+        return Total;
+    };
+    const FUnitDamageResult Result = ApplyHybridHit(Target, 1.f);
     if (!Result.bApplied) return;
     PresentImpact(Target, Context.ActionId);
     PresentHealing(OwnerUnit, OwnerUnit->ReceiveHealing(Result.HealthDamage * HealRatio, OwnerUnit));
@@ -118,9 +141,7 @@ void UHeroStrikeSkill::ApplyImpact_Implementation(const FUnitSkillDefinition& Co
         if (!IsValid(OwnerUnit) || !OwnerUnit->IsAlive() || !OwnerUnit->bInCombat || StrikeActionId != Context.ActionId) break;
         auto* Victim = WeakTarget.Get();
         if (!OwnerUnit->IsEnemyTarget(Victim)) continue;
-        FUnitDamageRequest Splash = Damage;
-        Splash.Victim = Victim; Splash.RawDamage *= SplashRatio; Splash.DamageId = FGuid::NewGuid();
-        const auto SplashResult = Victim->ReceiveDamage(Splash);
+        const auto SplashResult = ApplyHybridHit(Victim, SplashRatio);
         if (SplashResult.bApplied) PresentImpact(Victim, Context.ActionId);
         // 주변 피해에는 흡혈을 적용하지 않는다.
     }
@@ -133,7 +154,7 @@ UHeroAreaStrikeSkill::UHeroAreaStrikeSkill()
 {
     Settings.SkillId = TEXT("HeroAreaStrike");
     DisplayName = FText::FromString(TEXT("충격의 내려찍기"));
-    Description = FText::FromString(TEXT("현재 적에게 <physical>{DAMAGE:0} (공격력의 {AD_RATIO}%)</>의 물리 피해를 주고, 주변 {SPLASH_RADIUS}칸의 적에게 주 대상 피해의 {SPLASH_PERCENT}%에 해당하는 <physical>{SECONDARY_DAMAGE:0}</>의 물리 피해를 줍니다. 주 대상에게 실제로 준 체력 피해의 {HealthDamageHealRatio:percent}를 회복합니다. 이 스킬로 적을 처치하면 처치 관여가 총 {SkillKillParticipationCredit}회 적용됩니다."));
+    Description = FText::FromString(TEXT("현재 적에게 <physical>{PHYSICAL_DAMAGE:0} (공격력의 {AD_RATIO}%)</>의 물리 피해와 <magic>{MAGIC_DAMAGE:0} (주문력의 {AP_RATIO}%)</>의 마법 피해를 줍니다. 주변 {SPLASH_RADIUS}칸의 적에게도 각 피해의 {SPLASH_PERCENT}%를 줍니다. 주 대상에게 실제로 준 체력 피해의 {HealthDamageHealRatio:percent}를 회복합니다. 이 스킬로 적을 처치하면 처치 관여가 총 {SkillKillParticipationCredit}회 적용됩니다."));
 }
 FUnitSkillDefinition UHeroAreaStrikeSkill::BuildSettings() const
 {

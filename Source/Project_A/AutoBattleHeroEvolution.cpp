@@ -4,6 +4,8 @@
 #include "UI/HeroEvolutionChoiceWidget.h"
 #include "UI/BattleHUDSubsystem.h"
 #include "BoardManager.h"
+#include "Shop/ShopTransactionManager.h"
+#include "Shop/ShopManager.h"
 #include "Engine/World.h"
 
 bool AAutoBattleGameMode::BeginHeroEvolutionBeforeReward(int32 Round, FGuid RequestId)
@@ -59,5 +61,11 @@ void AAutoBattleGameMode::HeroEvolutionFinished(ABattleUnitBase* Unit, bool bSuc
     if (BoardManager) BoardManager->SetInteractionLocked(TEXT("HeroEvolution"), false);
     const FGuid RequestId = DeferredHeroRewardId; const int32 Round = DeferredHeroRewardRound;
     DeferredHeroRewardId.Invalidate(); DeferredHeroRewardRound = 0;
-    ManagedRewardRequested(Round, RequestId);
+    if (PendingShopRewardId == RequestId && IsValid(MainMapShop) && MainMapShop->Shop)
+    {
+        // 이미 표시한 보상은 다시 추첨하지 않고 선택만 해제한다.
+        StatusMessage = FString::Printf(TEXT("Round %d: choose a reward and prepare."), GetDisplayedRound());
+        MainMapShop->Shop->OnShopChanged.Broadcast();
+    }
+    else ManagedRewardRequested(Round, RequestId);
 }

@@ -42,6 +42,11 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
     if(PC&&PC->bIsUnitDragging)
     {
         int32 Price=0;auto* Unit=PC->GetDraggedUnit();
+        if(IsValid(Unit)&&Unit->bIsPartyHero)
+        {
+            P.Box(PanelRect(0,0,W,H),Style->Background,CornerRadius,Style->Outline);
+            return P.Layer;
+        }
         const FGuid Id=GetWorld()->GetSubsystem<UBattleHUDSubsystem>()->FindRosterId(Unit);
         const bool Allowed=Manager->GetSellQuote(Id,Price);
         const FLinearColor Color=Allowed?Style->Accent:Red;
@@ -57,7 +62,10 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
         return P.Layer;
     }
     P.Box(PanelRect(0,0,W,H),Style->Background,CornerRadius,Style->Outline);
-    auto* Shop=Manager->Shop.Get();const bool Reward=Manager->GetMatchState().Phase==EShopPhase::RewardSelection;
+    auto* Shop=Manager->Shop.Get();
+    const auto* Mode=GetWorld()->GetAuthGameMode<AAutoBattleGameMode>();
+    const bool Evolution=Mode&&Mode->IsHeroEvolutionBlocking();
+    const bool Reward=Manager->GetMatchState().Phase==EShopPhase::RewardSelection||(Evolution&&!Shop->GetRewards().IsEmpty());
     P.Text(Reward?TEXT("보상 선택 · 하나를 선택하세요"):TEXT("파티 모집"),22,13,Style->ShopFonts.Heading,Style->Accent);
     P.Gold(Shop->GetGold(),W-175,15,Style->ShopFonts.Gold);
     const auto Button=[&](const TCHAR* Label,FVector2D Position,FVector2D Size,EBattleHUDAction Action,const TCHAR* Key,int32 Cost=-1)
@@ -139,7 +147,7 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
         else P.Text(Sub,X+Pic+20,SubY,Style->ShopFonts.CardBody,Style->Accent);
         FBattleHUDHit Hit;Hit.Region=EBattleHUDRegion::Shop;Hit.Action=Reward?EBattleHUDAction::Reward:EBattleHUDAction::Buy;
         Hit.Key=Key;Hit.Rect=PanelRect(X,Y,CW,CH);Hit.Index=I;Hit.Revision=Reward?Shop->GetRewardRevision():Shop->GetShopRevision();
-        if(!Detail.IsEmpty()){Hit.Title=Label;Hit.Detail=Detail;Hit.Icon=Icon;}AddHit(MoveTemp(Hit));
+        if(!Detail.IsEmpty()){Hit.Title=Label;Hit.Detail=Detail;Hit.Icon=Icon;}if(!Evolution)AddHit(MoveTemp(Hit));
     }
     P.Text(TEXT("유닛을 드래그하면 이 패널이 방출 영역으로 바뀝니다."),22,H-29,Style->ShopFonts.Footer,Muted);
     return P.Layer;

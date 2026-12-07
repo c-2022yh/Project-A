@@ -2,6 +2,7 @@
 #include "../BattleUnitBase.h"
 #include "../BoardManager.h"
 #include "../BoardTile.h"
+#include "../Presentation/SkillPresentationComponent.h"
 
 FUnitSkillDefinition UDirectionalMeleeSkill::BuildSettings() const
 {
@@ -137,11 +138,18 @@ void UDarkKnightJudgmentSkill::ApplyStrikeHit(ABattleUnitBase* Target, const FUn
     FUnitStatModifier Stun;
     Stun.bStun = true;
     Target->AddModifier(TEXT("DarkKnightJudgment"), Stun, StunSeconds);
+    Target->ApplyTaunt(OwnerUnit, TauntSeconds);
 }
 
 void UDarkKnightJudgmentSkill::BeginCast(int32 ActionId)
 {
     Super::BeginCast(ActionId);
+    // 보호막은 적중 여부와 별개로 시전 시작 시 부여한다. 같은 효과는 중첩하지 않고 갱신한다.
+    const float ShieldAt100AP = IsValid(OwnerUnit) && OwnerUnit->StarLevel == 2 ? TwoStarShieldAt100AP : OneStarShieldAt100AP;
+    if (IsValid(OwnerUnit) && OwnerUnit->ActiveActionId == ActionId
+        && OwnerUnit->AddShield(Settings.SkillId, ShieldAt100AP * (OwnerUnit->FinalStats.AbilityPower / 100.f), ShieldSeconds)
+        && OwnerUnit->SkillPresentation)
+        OwnerUnit->SkillPresentation->Track(Settings.SkillId, ESkillVisualState::Shield, this, ShieldPresentation);
     // 공통 수명 검사로 타격 시도·시전 취소·사망·전투 종료 시 검 발광을 정리한다.
     PresentState(OwnerUnit, Settings.SkillId, ESkillVisualState::CastingUntilImpact, ActionId);
 }
