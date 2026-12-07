@@ -7,6 +7,9 @@
 #include "../BoardManager.h"
 #include "../BoardTile.h"
 #include "../UI/UnitStatusWidget.h"
+#include "../Skills/HeroGrowthPassiveSkill.h"
+#include "../Skills/HeroEvolutionComponent.h"
+#include "TimerManager.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -19,6 +22,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRewardPreviewRoundTest,
 bool FRewardPreviewRoundTest::RunTest(const FString& Parameters)
 {
     UWorld* World=UWorld::CreateWorld(EWorldType::Game,false);
+    const uint64 SavedFrame=GFrameCounter;
     FWorldContext& Context=GEngine->CreateNewWorldContext(EWorldType::Game);
     Context.SetCurrentWorld(World);
     auto* Instance=NewObject<UGameInstance>(GEngine);
@@ -27,6 +31,7 @@ bool FRewardPreviewRoundTest::RunTest(const FString& Parameters)
     {
         World->BeginTearingDown();World->EndPlay(EEndPlayReason::EndPlayInEditor);
         GEngine->DestroyWorldContext(World);World->DestroyWorld(false);
+        GFrameCounter=SavedFrame;
     };
     FURL URL;URL.AddOption(TEXT("game=/Script/Project_A.AutoBattleGameMode"));
     World->SetGameMode(URL);
@@ -34,6 +39,7 @@ bool FRewardPreviewRoundTest::RunTest(const FString& Parameters)
     auto* Board=World->SpawnActor<ABoardManager>();
     Board->TileClass=ABoardTile::StaticClass();Board->bAutoCalculateSpacing=false;
     World->InitializeActorsForPlay(URL);World->BeginPlay();
+    World->GetTimerManager().Tick(.1f); ++GFrameCounter; // 초기 Encounter 예약을 먼저 완료한다.
     Mode->BoardManager=Board;Mode->bEncounterReady=true;Mode->MaxBoardUnits=2;
     auto* Flow=World->SpawnActor<AUnifiedRoundManager>();Mode->ManagedRoundManager=Flow;
     auto* Units=NewObject<UDataTable>(World);Units->RowStruct=FUnitDefinition::StaticStruct();
@@ -78,6 +84,22 @@ bool FRewardPreviewRoundTest::RunTest(const FString& Parameters)
         TestEqual(TEXT("Unit setting controls item size"),Status->ItemIconSize,48.f);
         TestTrue(TEXT("All three equipment icons fit"),Status->GetStatusDrawSize().X>=3.f*(48.f+3.f));
     }
+    // 보상 준비가 끝나도 진화가 진행 중이면 상점/배치와 전투 진입을 차단한다.
+    FUnitDefinition Growing = UnitDefinition; Growing.SkillClasses = {UHeroGrowthPassiveSkill::StaticClass()};
+    Units->AddRow(TEXT("Growing"), Growing); Units->AddRow(TEXT("Evolved"), UnitDefinition);
+    FDataTableRowHandle HeroRow; HeroRow.DataTable=Units; HeroRow.RowName=TEXT("Growing"); FString Error;
+    if (!TestTrue(TEXT("Prepare evolving hero"), Ally->TransformForEvolution(HeroRow, Error))) return false;
+    Ally->bIsPartyHero = true;
+    auto* Growth = CastChecked<UHeroGrowthPassiveSkill>(Ally->GetEquippedSkills()[0]);
+    Growth->RequiredParticipations=1; Growth->TotalParticipations=1; Growth->NextUnitRow=TEXT("Evolved");
+    TestTrue(TEXT("Evolution defers the reward opening"), Mode->BeginHeroEvolutionBeforeReward(1, FGuid::NewGuid()));
+    TestTrue(TEXT("Evolution blocks interaction"), Mode->IsHeroEvolutionBlocking());
+    TestTrue(TEXT("Transactions see settlement during evolution"), Mode->GetShopMatchState_Implementation().Phase==EShopPhase::Settlement);
+    TestFalse(TEXT("Combat cannot start during evolution"), Mode->ValidatePartyHeroDeployment());
+    ++GFrameCounter;
+    World->GetTimerManager().Tick(.1f);
+    TestEqual(TEXT("Deferred evolution applies the row"), Ally->UnitID, FName(TEXT("Evolved")));
+    TestFalse(TEXT("Successful evolution releases its progression gate"), Mode->IsHeroEvolutionBlocking());
     return true;
 }
 #endif

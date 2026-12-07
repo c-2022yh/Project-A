@@ -15,6 +15,12 @@ class PROJECT_A_API UBattleHUDStyle : public UDataAsset
 {
     GENERATED_BODY()
 public:
+    // 안내는 상점 등 기존 패널에 포함하지 않고 독립 레이어에 표시한다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Notice", meta=(ClampMin="0.1", Units="s")) float NoticeDuration = 3.f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Notice", meta=(ClampMin="0", Units="s")) float NoticeFadeSeconds = .25f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Notice", meta=(ClampMin="100")) float NoticeWidth = 560.f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Notice", meta=(ClampMin="0", ClampMax="1")) float NoticeScreenY = .65f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Notice", meta=(ClampMin="12", ClampMax="48")) float NoticeFontSize = 20.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Icons", meta=(ClampMin="16",ClampMax="96",ToolTip="유닛 정보창 안의 액티브·패시브 아이콘 한 변 크기.")) float UnitInfoSkillIconSize = 48.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Icons", meta=(ClampMin="16",ClampMax="96",ToolTip="스킬 설명 카드 제목 옆 아이콘 한 변 크기. 아이템 설명 아이콘에는 적용하지 않는다.")) float SkillDescriptionIconSize = 48.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Layout|Icons", meta=(ClampMin="16",ClampMax="96",ToolTip="일반 호버 툴팁 제목 옆 아이콘 한 변 크기.")) float HoverTooltipIconSize = 48.f;

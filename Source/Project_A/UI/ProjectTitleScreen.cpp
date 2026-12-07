@@ -2,6 +2,8 @@
 #include "BasicButton.h"
 #include "ProjectGameGuide.h"
 #include "ProjectUITheme.h"
+#include "../Audio/BattleMusicActor.h"
+#include "EngineUtils.h"
 #include "../UnitTypes.h"
 #include "Animation/SkeletalMeshActor.h"
 #include "Blueprint/WidgetTree.h"
@@ -139,6 +141,12 @@ AProjectTitleGameMode::AProjectTitleGameMode()
 void AProjectTitleGameMode::BeginPlay()
 {
     Super::BeginPlay();
+    // 타이틀에도 기존 음악 BP를 사용한다. 맵에 배치된 음악이 있으면 중복 생성하지 않는다.
+    bool bHasMusic = false;
+    for (TActorIterator<ABattleMusicActor> It(GetWorld()); It; ++It) { bHasMusic = true; break; }
+    if (!bHasMusic)
+        if (UClass* MusicClass = LoadClass<ABattleMusicActor>(nullptr, TEXT("/Game/BluePrints/Audio/BP_BattleMusic.BP_BattleMusic_C")))
+            GetWorld()->SpawnActor<ABattleMusicActor>(MusicClass);
     const auto* Units = LoadObject<UDataTable>(nullptr, TEXT("/Game/Data/DT_Units.DT_Units"));
     if (!Units) return;
     AddShowcaseUnit(*GetWorld(), *Units, TEXT("Knight"), FVector(0, 165, 0), 97.f);

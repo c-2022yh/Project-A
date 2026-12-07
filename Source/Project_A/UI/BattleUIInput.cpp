@@ -40,7 +40,7 @@ bool AAutoBattlePlayerController::TrySellDraggedUnit()
         // 거래 알림에서 새 유닛을 선택했다면 새 선택은 유지한다.
         if(SelectedUnit==Unit)SetSelectedUnitInternal(nullptr);
         if(InspectedUnit==Unit)ClearInspection();
-        if (UI->GetHUD()) UI->GetHUD()->SetFeedback(FString::Printf(TEXT("판매 완료  +%d 골드"), Price));
+        if (UI->GetHUD()) UI->GetHUD()->SetFeedback(FString::Printf(TEXT("방출 완료  +%d 골드"), Price));
     }
     return bSold;
 }

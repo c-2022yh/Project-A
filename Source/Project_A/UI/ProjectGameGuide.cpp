@@ -162,12 +162,12 @@ TSharedRef<SWidget> UProjectGameGuide::RebuildWidget()
     Body->AddChildToHorizontalBox(Sized(Tree, *UProjectUITheme::Frame(Tree, Rules), 455.f, 0.f))
         ->SetPadding(FMargin(0.f, 0.f, 18.f, 0.f));
     Left->AddChildToVerticalBox(UProjectUITheme::Label(Tree, LOCTEXT("Rules", "게임 규칙"), 25, UProjectUITheme::Gold, true));
-    AddRule(Tree, *Left, LOCTEXT("Shop", "구매와 합성"),
-        LOCTEXT("ShopBody", "상점 카드를 클릭하면 기물이 대기석에 들어갑니다. 같은 1성 기물 3개는 2성으로 합쳐집니다. 상점 새로고침은 2골드입니다."));
+    AddRule(Tree, *Left, LOCTEXT("Shop", "모집과 합성"),
+        LOCTEXT("ShopBody", "파티 모집 카드를 클릭하면 모집한 기물이 대기석에 들어갑니다. 같은 1성 기물 3개는 2성으로 합쳐집니다. 모집 목록 새로고침은 2골드입니다."));
     AddRule(Tree, *Left, LOCTEXT("Deploy", "배치와 전투"),
         LOCTEXT("DeployBody", "대기석 기물을 아군 타일로 끌어 놓으세요. 배치 인원을 확인하고 전투 시작을 누르면 기물들이 자동으로 싸웁니다."));
-    AddRule(Tree, *Left, LOCTEXT("Equip", "아이템과 판매"),
-        LOCTEXT("EquipBody", "준비 중 왼쪽 보관함의 아이템을 배치된 아군에게 끌어 놓으세요. 기물은 하단 판매 영역에 끌어 놓아 판매할 수 있습니다."));
+    AddRule(Tree, *Left, LOCTEXT("Equip", "아이템과 방출"),
+        LOCTEXT("EquipBody", "준비 중 왼쪽 보관함의 아이템을 배치된 아군에게 끌어 놓으세요. 기물은 하단 방출 영역에 끌어 놓아 방출할 수 있습니다."));
     AddRule(Tree, *Left, LOCTEXT("Reward", "보상과 승리"),
         LOCTEXT("RewardBody", "승리 후 보상 카드가 나오면 하나를 고르세요. 마지막 5라운드를 클리어하면 승리합니다."));
 

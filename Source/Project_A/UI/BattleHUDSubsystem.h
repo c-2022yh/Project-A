@@ -4,6 +4,7 @@
 #include "BattleHUDSubsystem.generated.h"
 
 class UBattleHUDWidget;
+class UBattleNoticeWidget;
 class AShopTransactionManager;
 class ABattleUnitBase;
 
@@ -22,7 +23,10 @@ public:
     bool IsOverUI(FVector2D ViewportPosition) const;
     AShopTransactionManager* GetTransactions();
     FGuid FindRosterId(const ABattleUnitBase* Unit);
+    UFUNCTION(BlueprintCallable, Category="Battle UI")
+    void ShowNotice(const FString& Message);
 private:
+    UPROPERTY(Transient) TObjectPtr<UBattleNoticeWidget> Notice = nullptr;
     UPROPERTY(Transient) TObjectPtr<UBattleHUDWidget> HUD = nullptr;
     TWeakObjectPtr<AShopTransactionManager> Transactions;
 };

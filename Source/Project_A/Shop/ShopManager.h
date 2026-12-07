@@ -20,7 +20,7 @@ public:
     // DT의 적 전용 행을 제거하고, 후보 목록이 비어 있으면 허용된 행으로 채운다.
     void ConfigureCatalogFromUnits(const UDataTable* Table);
 
-    static constexpr int32 ShopSlots = 5;
+    static constexpr int32 ShopSlots = 4;
     static constexpr int32 RerollCost = 2;
     static constexpr int32 RewardSlots = 4;
 

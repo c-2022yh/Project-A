@@ -1,5 +1,6 @@
 #include "BattleUnitBase.h"
 #include "Skills/UnitSkill.h"
+#include "Skills/HeroEvolutionComponent.h"
 #include "BoardTile.h"
 #include "BoardManager.h"
 #include "Animation/AnimInstance.h"
@@ -19,6 +20,7 @@
 #include "UI/UnitStatusWidget.h"
 #include "UI/BattleDamageMeter.h"
 #include "Presentation/MergeMaterialVisual.h"
+#include "Audio/BattleAudioSubsystem.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "Presentation/SkillPresentationComponent.h"
@@ -56,6 +58,7 @@ ABattleUnitBase::ABattleUnitBase()
     SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
     SetRootComponent(SceneRoot);
     SkillPresentation = CreateDefaultSubobject<USkillPresentationComponent>(TEXT("SkillPresentation"));
+    HeroEvolution = CreateDefaultSubobject<UHeroEvolutionComponent>(TEXT("HeroEvolution"));
     VisualRoot = CreateDefaultSubobject<USceneComponent>(TEXT("VisualRoot"));
     VisualRoot->SetupAttachment(SceneRoot);
     SkillCastEffect = CreateDefaultSubobject<UNiagaraComponent>(TEXT("SkillCastEffect"));
@@ -115,6 +118,20 @@ ABattleUnitBase::ABattleUnitBase()
     StatusWidgetClass = TSoftClassPtr<UUnitStatusWidget>(FSoftObjectPath(TEXT("/Game/BluePrints/Units/UI/WBP_UnitStatus.WBP_UnitStatus_C")));
 }
 
+void ABattleUnitBase::PlayMergePresentation(const TArray<FVector>& MaterialLocations, int32 UnspawnedMaterialCount)
+{
+    // 재료별로 재생하지 않고, 합성 결과 유닛에서 연출 시작 시 한 번만 재생한다.
+    if (MergeSound && MergeSoundVolume > 0.f && GetWorld() && GetNetMode() != NM_DedicatedServer)
+    {
+        const float Volume = FMath::Clamp(MergeSoundVolume, 0.f, 1.f);
+        if (UBattleAudioSubsystem* Audio = UBattleAudioSubsystem::Find(this))
+            Audio->PlayUI(MergeSound, Volume);
+        else
+            UGameplayStatics::PlaySound2D(this, MergeSound, Volume);
+    }
+    ReceiveMerged(MaterialLocations, UnspawnedMaterialCount);
+}
+
 void ABattleUnitBase::OnConstruction(const FTransform& Transform)
 {
     Super::OnConstruction(Transform);
@@ -134,7 +151,8 @@ void ABattleUnitBase::BeginPlay()
 bool ABattleUnitBase::InitializeUnit(FDataTableRowHandle Data, EBattleTeam Team, int32 Stars, FString& Error)
 {
     Error.Reset();
-    if (bInCombat || IsValid(CurrentTile)) Error = TEXT("Remove the unit from its tile before initialization.");
+    if (bInCombat || (IsValid(CurrentTile) && !bEvolutionDataChange)
+        || (HeroEvolution && HeroEvolution->bEvolving && !bEvolutionDataChange)) Error = TEXT("Remove the unit from its tile before initialization.");
     else if (Placement == EUnitPlacement::Waiting && Team != EBattleTeam::Player) Error = TEXT("Waiting area is player-only.");
     else if (Stars < 1 || Stars > 2) Error = TEXT("Only one-star and two-star units are supported.");
     else if (Team != EBattleTeam::Player && Team != EBattleTeam::Enemy) Error = TEXT("Invalid team.");
@@ -169,6 +187,7 @@ bool ABattleUnitBase::InitializeUnit(FDataTableRowHandle Data, EBattleTeam Team,
         }
     }
     if (!Error.IsEmpty()) { LastValidationMessage = Error; return false; }
+    if (HeroEvolution && !bEvolutionDataChange) HeroEvolution->TotalParticipations = 0;
     // 종류 교체와 승급은 다른 작업이다. 종류 교체는 소유 상태를 새로 만들고 승급은 성장/아이템을 보존한다.
     UnitData = Data; UnitID = Data.RowName; Definition = *Row; TeamType = Team; StarLevel = Stars;
     bInitialized = true; bIsDead = false; bCombatStartedForRound = false;
@@ -199,6 +218,22 @@ bool ABattleUnitBase::InitializeUnit(FDataTableRowHandle Data, EBattleTeam Team,
 FText ABattleUnitBase::GetDisplayName() const
 {
     return Definition.DisplayName.IsEmpty() ? FText::FromName(UnitID) : Definition.DisplayName;
+}
+bool ABattleUnitBase::TransformForEvolution(FDataTableRowHandle NewData, FString& Error)
+{
+    if (!bInitialized || bInCombat || bIsDead) { Error = TEXT("Evolution requires a restored, inactive unit."); return false; }
+    const auto SavedUpgrades = Upgrades;
+    const auto SavedGrowth = PermanentGrowth;
+    const auto SavedTransform = GetActorTransform();
+    const int32 SavedStars = StarLevel;
+    TGuardValue<bool> EvolutionChange(bEvolutionDataChange, true);
+    if (!InitializeUnit(NewData, TeamType, SavedStars, Error)) return false;
+    Upgrades = SavedUpgrades; PermanentGrowth = SavedGrowth;
+    RecalculateStats(); CurrentHP = FinalStats.MaxHealth;
+    CurrentMana = UsesMana() ? FMath::Clamp(FinalStats.StartMana, 0.f, FinalStats.MaxMana) : 0.f;
+    SetActorTransform(SavedTransform);
+    OnHealthChanged.Broadcast(this); OnManaChanged.Broadcast(this);
+    return true;
 }
 
 bool ABattleUnitBase::RefreshUnitFromData()
@@ -714,7 +749,7 @@ void ABattleUnitBase::CancelAction(bool bRefundMana)
     if (CancelledSkill) { CancelledSkill->ClearExecution(); CancelledSkill->OnCastCancelled(CancelledId); }
     if (SkillPresentation) SkillPresentation->RefreshStates();
 }
-void ABattleUnitBase::Die()
+void ABattleUnitBase::Die(const FUnitDamageRequest* KillingDamage)
 {
     if (bIsDead) return;
     bIsDead = true; CurrentHP = 0.f;
@@ -722,7 +757,7 @@ void ABattleUnitBase::Die()
     RefreshStatusPresentation();
     if (SkillPresentation) SkillPresentation->Clear();
     // 외부 사망 콜백이 라운드를 종료하기 전에 관여 기록을 한 번 확정한다.
-    NotifyKillParticipants();
+    NotifyKillParticipants(KillingDamage);
     const bool bRemovedDeathModifiers = ActiveModifiers.RemoveAll([](const FUnitTimedModifier& Effect)
     {
         return Effect.Modifier.bRemoveOnDeath;
@@ -753,7 +788,7 @@ void ABattleUnitBase::Die()
     OnUnitDied.Broadcast(this);
 }
 
-void ABattleUnitBase::NotifyKillParticipants()
+void ABattleUnitBase::NotifyKillParticipants(const FUnitDamageRequest* KillingDamage)
 {
     // 먼저 비워서 알림 도중의 재진입/같은 사망의 재전달로 중복 집계하지 않게 한다.
     const TMap<TWeakObjectPtr<ABattleUnitBase>, int32> Contributors = MoveTemp(DamageContributors);
@@ -769,7 +804,7 @@ void ABattleUnitBase::NotifyKillParticipants()
         {
             if (!bInCombat || CombatGeneration != DefeatedGeneration || !Contributor->bInCombat
                 || Contributor->CombatGeneration != Entry.Value) break;
-            Skill->OnKillParticipation(this);
+            Skill->OnKillParticipation(this, KillingDamage);
         }
     }
 }
@@ -999,7 +1034,7 @@ FUnitDamageResult ABattleUnitBase::ReceiveDamage(const FUnitDamageRequest& Reque
     if (Result.ShieldDamage + Result.HealthDamage > 0.f && IsValid(Contributor) && Contributor->bInCombat
         && Contributor->TeamType != TeamType && Contributor->GetWorld() == GetWorld())
         DamageContributors.Add(TWeakObjectPtr<ABattleUnitBase>(Contributor), Contributor->CombatGeneration);
-    if (Result.bKilled) Die();
+    if (Result.bKilled) Die(&Request);
     // 원자적 체력 갱신을 마친 뒤 트리거의 추가 피해는 별도 요청으로 허용한다.
     bResolvingDamage = false;
     RefreshShieldTotal();

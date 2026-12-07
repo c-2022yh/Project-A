@@ -62,7 +62,7 @@ public:
     virtual void OnBasicAttackLanded(const FUnitDamageResult& Result) {}
     // 공통 피해 처리에서 인정한 처치 관여. 사망 이벤트 전의 기록 갱신 전용 native 알림이다.
     // 여기서 피해/전투 종료를 실행하지 않고 스킬 고유 성장 기록만 갱신한다.
-    virtual void OnKillParticipation(ABattleUnitBase* DefeatedUnit);
+    virtual void OnKillParticipation(ABattleUnitBase* DefeatedUnit, const FUnitDamageRequest* KillingDamage = nullptr);
     // 일시 카운트/시전은 제외하고 기물 소유 기록에 옮길 상태만 내보낸다.
     virtual FUnitSkillProgress CapturePersistentProgress() const;
     virtual bool CanRestorePersistentProgress(const FUnitSkillProgress& State) const;

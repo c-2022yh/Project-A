@@ -48,4 +48,5 @@ private:
 
     UFUNCTION()
     void Clicked();
+    UFUNCTION() void Hovered();
 };

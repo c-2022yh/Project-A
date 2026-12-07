@@ -266,9 +266,9 @@ bool FShopTransactionsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Second unit moves to first slot"), Bench->GetOccupant(0), SecondUnit);
 
     const int32 FilledGold = Shop->GetGold();
-    TestEqual(TEXT("Full bench blocks a purchase without a bench merge"), Transactions->RequestBuy(4, Shop->GetShopRevision()), ETransactionResult::NoSpace);
+    TestEqual(TEXT("Full bench blocks a purchase without a bench merge"), Transactions->RequestBuy(AShopManager::ShopSlots - 1, Shop->GetShopRevision()), ETransactionResult::NoSpace);
     TestEqual(TEXT("Full bench keeps gold"), Shop->GetGold(), FilledGold);
-    TestEqual(TEXT("Full bench keeps offer"), Shop->GetOffers()[4].UnitId, UnitType);
+    TestEqual(TEXT("Full bench keeps offer"), Shop->GetOffers()[AShopManager::ShopSlots - 1].UnitId, UnitType);
     Mode->Match.Phase = EShopPhase::Settlement;
     Mode->Match = { EShopPhase::RewardSelection, 1, 3 };
     TestTrue(TEXT("Open rewards with full bench"), Transactions->OpenRewards());

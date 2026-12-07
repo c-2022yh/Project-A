@@ -1,5 +1,6 @@
 #include "HeroStrikeSkill.h"
 #include "../BattleUnitBase.h"
+#include "../BoardTile.h"
 #include "HeroGrowthPassiveSkill.h"
 #include "../Presentation/SkillPresentationComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -50,12 +51,16 @@ void UHeroStrikeSkill::BeginCast(int32 ActionId)
     bStrikeEvolved = IsOwnerEvolved();
     StrikeDamageRatio = bStrikeEvolved ? EvolvedAttackDamageRatio : AttackDamageRatio;
     StrikeHealRatio = FMath::IsFinite(HealthDamageHealRatio) ? FMath::Clamp(HealthDamageHealRatio, 0.f, 1.f) : 0.f;
+    StrikeKillCredit = FMath::Max(1, SkillKillParticipationCredit);
+    StrikeSplashRatio = FMath::IsFinite(GetSplashDamageRatio()) ? FMath::Clamp(GetSplashDamageRatio(), 0.f, 1.f) : 0.f;
+    StrikeSplashRadius = FMath::Max(0, GetSplashRadius());
     PresentState(OwnerUnit, Settings.SkillId, ESkillVisualState::CastingUntilImpact, ActionId);
 }
 
 void UHeroStrikeSkill::ClearExecution()
 {
     StrikeActionId = 0;
+    StrikeKillCredit = 1;
     bStrikeExecuted = bImpactProcessed = false;
     Super::ClearExecution();
     if (IsValid(OwnerUnit) && OwnerUnit->SkillPresentation) OwnerUnit->SkillPresentation->RefreshStates();
@@ -81,6 +86,15 @@ void UHeroStrikeSkill::ApplyImpact_Implementation(const FUnitSkillDefinition& Co
     if (!OwnerUnit->IsEnemyTarget(Target) || ABattleUnitBase::HexDistance(OwnerUnit->CurrentTile, Target->CurrentTile) > 1) return;
     const float HealRatio = StrikeHealRatio;
     const bool bEvolved = bStrikeEvolved;
+    // 주 대상 사망으로 타일이 해제되기 전에 범위 내 적과 충격 지점을 확정한다.
+    const FVector ImpactPosition = Target->GetActorLocation();
+    const float SplashRatio = StrikeSplashRatio;
+    TArray<TWeakObjectPtr<ABattleUnitBase>> SplashTargets;
+    if (SplashRatio > 0.f && StrikeSplashRadius > 0)
+        for (ABattleUnitBase* Candidate : OwnerUnit->GetCombatRoster())
+            if (Candidate != Target && OwnerUnit->IsEnemyTarget(Candidate)
+                && ABattleUnitBase::HexDistance(Target->CurrentTile, Candidate->CurrentTile) <= StrikeSplashRadius)
+                SplashTargets.AddUnique(Candidate);
     FUnitDamageRequest Damage = Context;
     Damage.Victim = Target;
     Damage.Type = EUnitDamageType::Physical;
@@ -98,4 +112,30 @@ void UHeroStrikeSkill::ApplyImpact_Implementation(const FUnitSkillDefinition& Co
         if (EvolvedImpactSound) UGameplayStatics::PlaySoundAtLocation(Target, EvolvedImpactSound, Target->GetActorLocation());
         OnEvolvedImpact(Target, Result);
     }
+    if (!SplashTargets.IsEmpty()) PresentAreaImpact(ImpactPosition, Context.ActionId);
+    for (const auto& WeakTarget : SplashTargets)
+    {
+        if (!IsValid(OwnerUnit) || !OwnerUnit->IsAlive() || !OwnerUnit->bInCombat || StrikeActionId != Context.ActionId) break;
+        auto* Victim = WeakTarget.Get();
+        if (!OwnerUnit->IsEnemyTarget(Victim)) continue;
+        FUnitDamageRequest Splash = Damage;
+        Splash.Victim = Victim; Splash.RawDamage *= SplashRatio; Splash.DamageId = FGuid::NewGuid();
+        const auto SplashResult = Victim->ReceiveDamage(Splash);
+        if (SplashResult.bApplied) PresentImpact(Victim, Context.ActionId);
+        // 주변 피해에는 흡혈을 적용하지 않는다.
+    }
+}
+int32 UHeroStrikeSkill::GetKillParticipationCredit(int32 ActionId) const
+{
+    return ActionId == StrikeActionId && bStrikeExecuted && bImpactProcessed ? StrikeKillCredit : 1;
+}
+UHeroAreaStrikeSkill::UHeroAreaStrikeSkill()
+{
+    Settings.SkillId = TEXT("HeroAreaStrike");
+    DisplayName = FText::FromString(TEXT("충격의 내려찍기"));
+    Description = FText::FromString(TEXT("현재 적에게 <physical>{DAMAGE:0} (공격력의 {AD_RATIO}%)</>의 물리 피해를 주고, 주변 {SPLASH_RADIUS}칸의 적에게 주 대상 피해의 {SPLASH_PERCENT}%에 해당하는 <physical>{SECONDARY_DAMAGE:0}</>의 물리 피해를 줍니다. 주 대상에게 실제로 준 체력 피해의 {HealthDamageHealRatio:percent}를 회복합니다. 이 스킬로 적을 처치하면 처치 관여가 총 {SkillKillParticipationCredit}회 적용됩니다."));
+}
+FUnitSkillDefinition UHeroAreaStrikeSkill::BuildSettings() const
+{
+    auto Config = Super::BuildSettings(); Config.SkillId = TEXT("HeroAreaStrike"); Config.AreaRadius = FMath::Max(1, SplashRadius); return Config;
 }

@@ -116,7 +116,7 @@ void UBattleHUDWidget::Layout()
     const bool bResult = Mode && (Mode->bShowingRoundClear||Mode->bManagedDefeated||Mode->bManagedTestFinished
         ||(!Mode->bEnableMainMapRoundTest&&(Mode->CurrentPhase==EGamePhase::RoundClear||Mode->CurrentPhase==EGamePhase::GameOver||Mode->CurrentPhase==EGamePhase::Victory)));
     RegionRects[5]=BattleHUDDraw::PanelRect((Ref.X-520.f)*.5f,(Ref.Y-190.f)*.5f,520.f,190.f);
-    RegionVisible[5]=bResult;
+    RegionVisible[5]=bResult && !(Mode && Mode->IsHeroEvolutionBlocking());
     RegionRects[6]=BattleHUDDraw::PanelRect((Ref.X-520.f)*.5f,100.f,520.f,380.f);
     RegionVisible[6]=bAudioSettingsOpen;
     const bool bTrading = Manager && Manager->GetMatchState().Phase != EShopPhase::Inactive && Manager->GetMatchState().Phase != EShopPhase::Finished;
@@ -147,8 +147,7 @@ void UBattleHUDWidget::NativeTick(const FGeometry& G,float Delta)
 {
     Super::NativeTick(G,Delta); RootSize=G.GetLocalSize();
     if (!Style) return;
-    RefreshSeconds-=Delta; FeedbackSeconds-=Delta;
-    if (FeedbackSeconds<=0) Feedback.Reset();
+    RefreshSeconds-=Delta;
     if (RefreshSeconds<=0)
     {
         RefreshSeconds=.15f;
@@ -229,14 +228,17 @@ void UBattleHUDWidget::EndVolumeDrag()
     if(!VolumeDragHit.IsSet())return;
     VolumeDragHit.Reset();if(auto* Audio=UBattleAudioSubsystem::Find(this))Audio->SavePreferences();
 }
-void UBattleHUDWidget::SetFeedback(const FString& Message) { Feedback=Message; FeedbackSeconds=3.f; }
+void UBattleHUDWidget::SetFeedback(const FString& Message)
+{
+    if (auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>()) UI->ShowNotice(Message);
+}
 bool UBattleHUDWidget::FinishDragOverUI()
 {
     auto* PC=Cast<AAutoBattlePlayerController>(GetOwningPlayer());
     if (!PC || !PC->IsUnitDragActive()) return false;
     float X=0.f,Y=0.f;
     if (PC->GetMousePosition(X,Y) && IsOverSaleArea(FVector2D(X,Y)))
-    { const bool Sold=PC->TrySellDraggedUnit(); if (!Sold) SetFeedback(TEXT("지금은 이 유닛을 판매할 수 없습니다.")); return Sold; }
+    { const bool Sold=PC->TrySellDraggedUnit(); if (!Sold) SetFeedback(TEXT("지금은 이 유닛을 방출할 수 없습니다.")); return Sold; }
     PC->CancelUnitDrag(); return false;
 }
 FReply UBattleHUDWidget::PointerMove(EBattleHUDRegion Region,const FPointerEvent& E)
@@ -314,7 +316,7 @@ void UBattleHUDWidget::Execute(const FBattleHUDHit& Hit)
     }
     switch(Result)
     {
-        case ETransactionResult::Success: SetFeedback(TEXT("완료")); break;
+        case ETransactionResult::Success: break;
         case ETransactionResult::InsufficientGold: SetFeedback(TEXT("골드가 부족합니다.")); break;
         case ETransactionResult::NoSpace: SetFeedback(TEXT("대기석 공간이 부족합니다.")); break;
         case ETransactionResult::WrongPhase: SetFeedback(TEXT("현재 단계에서는 사용할 수 없습니다.")); break;

@@ -46,19 +46,19 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
         const bool Allowed=Manager->GetSellQuote(Id,Price);
         const FLinearColor Color=Allowed?Style->Accent:Red;
         P.Box(PanelRect(0,0,W,H),Style->Background,CornerRadius,Color);
-        P.Text(Allowed?TEXT("여기에 놓아 판매"):TEXT("지금은 판매할 수 없습니다"),W*.35f,H*.25f,Style->ShopFonts.SaleHeading,Color);
+        P.Text(Allowed?TEXT("여기에 놓아 방출"):TEXT("지금은 방출할 수 없습니다"),W*.35f,H*.25f,Style->ShopFonts.SaleHeading,Color);
         if(Allowed)
         {
-            P.Text(TEXT("판매 가격"),W*.3f,H*.55f,Style->ShopFonts.SalePrice);
-            P.Gold(Price,W*.3f+110,H*.55f,Style->ShopFonts.SalePrice);
+            P.Text(TEXT("방출 반환 골드"),W*.3f,H*.55f,Style->ShopFonts.SalePrice);
+            P.Gold(Price,W*.3f+170,H*.55f,Style->ShopFonts.SalePrice);
             P.Text(TEXT("장착 아이템은 보관함으로 반환"),W*.3f,H*.55f+34,Style->ShopFonts.SaleBody,Muted);
         }
-        else P.Text(TEXT("전투 중에는 대기석의 아군만 판매할 수 있습니다."),W*.3f,H*.55f,Style->ShopFonts.SaleDenied,Muted);
+        else P.Text(TEXT("전투 중에는 대기석의 아군만 방출할 수 있습니다."),W*.3f,H*.55f,Style->ShopFonts.SaleDenied,Muted);
         return P.Layer;
     }
     P.Box(PanelRect(0,0,W,H),Style->Background,CornerRadius,Style->Outline);
     auto* Shop=Manager->Shop.Get();const bool Reward=Manager->GetMatchState().Phase==EShopPhase::RewardSelection;
-    P.Text(Reward?TEXT("보상 선택 · 하나를 선택하세요"):TEXT("유닛 상점"),22,13,Style->ShopFonts.Heading,Style->Accent);
+    P.Text(Reward?TEXT("보상 선택 · 하나를 선택하세요"):TEXT("파티 모집"),22,13,Style->ShopFonts.Heading,Style->Accent);
     P.Gold(Shop->GetGold(),W-175,15,Style->ShopFonts.Gold);
     const auto Button=[&](const TCHAR* Label,FVector2D Position,FVector2D Size,EBattleHUDAction Action,const TCHAR* Key,int32 Cost=-1)
     {
@@ -141,7 +141,7 @@ int32 UBattleHUDWidget::PaintShop(const FGeometry& G,FSlateWindowElementList& E,
         Hit.Key=Key;Hit.Rect=PanelRect(X,Y,CW,CH);Hit.Index=I;Hit.Revision=Reward?Shop->GetRewardRevision():Shop->GetShopRevision();
         if(!Detail.IsEmpty()){Hit.Title=Label;Hit.Detail=Detail;Hit.Icon=Icon;}AddHit(MoveTemp(Hit));
     }
-    P.Text(Feedback.IsEmpty()?TEXT("유닛을 드래그하면 이 패널이 판매 영역으로 바뀝니다."):Feedback,22,H-29,Style->ShopFonts.Footer,Feedback.IsEmpty()?Muted:Style->Accent);
+    P.Text(TEXT("유닛을 드래그하면 이 패널이 방출 영역으로 바뀝니다."),22,H-29,Style->ShopFonts.Footer,Muted);
     return P.Layer;
 }
 

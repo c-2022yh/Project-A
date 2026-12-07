@@ -122,8 +122,6 @@ private:
     TOptional<FBattleHUDHit> PressedHit;
     FString TooltipTitle, TooltipDetail;
     UPROPERTY(Transient) TObjectPtr<UTexture2D> TooltipIcon = nullptr;
-    FString Feedback;
-    float FeedbackSeconds = 0.f;
     float RefreshSeconds = 0.f;
     int32 InventoryPage = 0, MeterScroll = 0;
     FName DraggingItem;

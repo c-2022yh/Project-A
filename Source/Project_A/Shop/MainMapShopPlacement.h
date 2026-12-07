@@ -17,6 +17,7 @@ class UMainMapShopPlacement : public UObject, public IUnitPlacement
 public:
     bool Initialize(AAutoBattleGameMode& InMode, ARosterManager& Roster, AItemManager& InItems);
     FGuid FindUnitId(const ABattleUnitBase* Actor) const;
+    bool RefreshEvolvedUnit(ABattleUnitBase* Actor);
     bool CanRequestCombatStart(const AAutoBattlePlayerController& Player) const;
     void RequestCombatStart(AAutoBattlePlayerController& Player) const;
     TArray<FName> GetActorEquipment(FGuid Id) const { return EquipmentByUnit.FindRef(Id); }

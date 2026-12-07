@@ -2,6 +2,9 @@
 #include "AutoBattlePlayerController.h"
 #include "AutoBattleHUD.h"
 #include "Audio/BattleAudioSubsystem.h"
+#include "UI/BattleHUDSubsystem.h"
+#include "UI/HeroEvolutionChoiceWidget.h"
+#include "Skills/HeroEvolutionComponent.h"
 #include "BoardManager.h"
 #include "BoardTile.h"
 #include "Components/StaticMeshComponent.h"
@@ -50,6 +53,12 @@ void AAutoBattleGameMode::ChangePhase(EGamePhase Phase)
 }
 void AAutoBattleGameMode::ClearEncounter()
 {
+    if (HeroEvolutionChoice) HeroEvolutionChoice->RemoveFromParent();
+    HeroEvolutionChoice = nullptr;
+    if (ActiveHeroEvolution) ActiveHeroEvolution->OnEvolutionFinished.RemoveDynamic(this, &AAutoBattleGameMode::HeroEvolutionFinished);
+    ActiveHeroEvolution = nullptr; bHeroEvolutionBlocking = false;
+    DeferredHeroRewardId.Invalidate(); DeferredHeroRewardRound = 0;
+    if (BoardManager) BoardManager->SetInteractionLocked(TEXT("HeroEvolution"), false);
     RewardPreviewRound = 0;
     GetWorldTimerManager().ClearTimer(RoundClearTimer);
     if (bShowingRoundClear)
@@ -254,6 +263,11 @@ void AAutoBattleGameMode::RestartPreparationCountdown()
 }
 void AAutoBattleGameMode::RequestCombatStart()
 {
+    if (bHeroEvolutionBlocking)
+    {
+        if (auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>()) UI->ShowNotice(TEXT("용사의 진화를 완료해주세요."));
+        return;
+    }
     if (bEnableMainMapRoundTest)
     {
         if (bManagedBridgeReady && bEncounterReady && !bManagedTestFinished)
@@ -261,6 +275,7 @@ void AAutoBattleGameMode::RequestCombatStart()
             if(CurrentPhase!=EGamePhase::Preparation)return;
             FString Failure;
             if(!AutoDeployWaitingUnits(Failure)){StatusMessage=Failure;return;}
+            if(!ValidatePartyHeroDeployment())return;
             RefreshManagedInteraction(true); CallManaged(TEXT("RequestCombatStart"));
         }
         return;
@@ -272,6 +287,7 @@ void AAutoBattleGameMode::RequestCombatStart()
     {
         FString Failure;
         if(!AutoDeployWaitingUnits(Failure)){StatusMessage=Failure;return;}
+        if(!ValidatePartyHeroDeployment())return;
         if(!BoardManager->SavePlayerFormation()){StatusMessage=BoardManager->LastFormationFailureReason;return;}
     }
     ReceiveCombatStartRequested();
@@ -314,6 +330,7 @@ void AAutoBattleGameMode::StartCombatPhase()
         FString Failure;
         if(!AutoDeployWaitingUnits(Failure)){StatusMessage=Failure;return;}
     }
+    if(!ValidatePartyHeroDeployment())return;
     if (GetDeployedPlayerCount() == 0)
     {
         StatusMessage = TEXT("Place at least one player unit before starting.");
@@ -776,6 +793,8 @@ void AAutoBattleGameMode::ManagedAvailabilityChanged(bool Allowed, FText Message
 void AAutoBattleGameMode::ManagedConfigurationError(FText Message) { ManagedError(Message.ToString()); }
 void AAutoBattleGameMode::EndPlay(const EEndPlayReason::Type Reason)
 {
+    if (HeroEvolutionChoice) HeroEvolutionChoice->RemoveFromParent();
+    HeroEvolutionChoice = nullptr;
     GetWorldTimerManager().ClearTimer(RoundClearTimer);
     SetBattleHUDHiddenForResult(false);
     RemoveRoundDisplay();

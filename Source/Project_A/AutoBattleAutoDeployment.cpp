@@ -1,10 +1,27 @@
 #include "AutoBattleGameMode.h"
+#include "UI/BattleHUDSubsystem.h"
 #include "AutoBattlePlayerController.h"
 #include "BattleUnitBase.h"
 #include "BoardManager.h"
 #include "BoardTile.h"
 #include "BenchTile.h"
 #include "Kismet/GameplayStatics.h"
+
+bool AAutoBattleGameMode::ValidatePartyHeroDeployment()
+{
+    if (IsHeroEvolutionBlocking()) return false;
+    // 주인공 표시가 없는 기존 전투 테스트는 그대로 허용한다.
+    for (const auto* Unit : BattleUnits)
+    {
+        if (!IsValid(Unit) || Unit->TeamType != EBattleTeam::Player || !Unit->bIsPartyHero) continue;
+        if (Unit->Placement == EUnitPlacement::Board && Unit->bIsDeployed && IsValid(Unit->CurrentTile)
+            && Unit->CurrentTile->OccupiedUnit == Unit && Unit->IsAlive()) continue;
+        StatusMessage = TEXT("용사를 전장에 배치해야 전투를 시작할 수 있습니다.");
+        if (auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>()) UI->ShowNotice(StatusMessage);
+        return false;
+    }
+    return true;
+}
 
 bool AAutoBattleGameMode::AutoDeployWaitingUnits(FString& FailureReason)
 {

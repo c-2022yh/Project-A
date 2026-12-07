@@ -11,7 +11,7 @@ UWorld* UUnitSkillBase::GetWorld() const
 }
 
 FUnitSkillDefinition UUnitSkillBase::BuildSettings() const { return Settings; }
-void UUnitSkillBase::OnKillParticipation(ABattleUnitBase* DefeatedUnit) {}
+void UUnitSkillBase::OnKillParticipation(ABattleUnitBase* DefeatedUnit, const FUnitDamageRequest* KillingDamage) {}
 FUnitSkillProgress UUnitSkillBase::CapturePersistentProgress() const { return {}; }
 bool UUnitSkillBase::CanRestorePersistentProgress(const FUnitSkillProgress& State) const { return false; }
 bool UUnitSkillBase::RestorePersistentProgress(const FUnitSkillProgress& State) { return false; }

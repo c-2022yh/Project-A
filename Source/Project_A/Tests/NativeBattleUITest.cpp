@@ -18,6 +18,12 @@
 #include "../Skills/MeleeSplashPassiveSkill.h"
 #include "../Skills/PriestHealingLightSkill.h"
 #include "../Skills/ElementalistSkill.h"
+#include "../Skills/HeroGrowthPassiveSkill.h"
+#include "../Skills/HeroEvolutionComponent.h"
+#include "../UI/HeroEvolutionChoiceWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "../UI/BasicButton.h"
+#include "HAL/FileManager.h"
 #include "../UI/SkillTooltipFormatter.h"
 #include "../UI/BattleHUDDraw.h"
 #include "../Shop/ShopTransactionManager.h"
@@ -273,9 +279,11 @@ bool FBattleMusicLifecycleTest::RunTest(const FString& Parameters)
     F.World->SetGameMode(URL);F.World->InitializeActorsForPlay(URL);
     auto* Music=F.World->SpawnActor<ABattleMusicActor>();
     if(!TestNotNull(TEXT("Music actor"),Music))return false;
-    Music->Music=NewObject<USoundWave>(Music);Music->FadeInSeconds=0;Music->FadeOutSeconds=0;
+    auto* Track = NewObject<USoundWave>(Music);
+    Music->MusicAudio->SetSound(Track);Music->FadeInSeconds=0;Music->FadeOutSeconds=0;
     Music->DispatchBeginPlay();
     TestTrue(TEXT("Auto play starts requested music"),Music->IsMusicRequested());
+    TestTrue(TEXT("Component-assigned track is not erased by an empty Music property"), Music->MusicAudio->Sound == Track && Music->Music == Track);
     TestTrue(TEXT("Background track is non-spatial"),!Music->MusicAudio->bAllowSpatialization&&!Music->MusicAudio->AttenuationOverrides.bAttenuate);
     Music->MusicAudio->OnAudioFinished.Broadcast();
     TestTrue(TEXT("Natural finish keeps loop requested"),Music->IsMusicRequested());
@@ -462,6 +470,45 @@ bool FSkillTooltipColorTest::RunTest(const FString& Parameters)
         for(int32 I=0;I<Plain.Num();++I)TestEqual(TEXT("Visible line breaks match untagged text"),Rich[I].PlainText(),Plain[I]);
     for(const auto& Line:Rich)for(const auto& Run:Line.Runs)
         TestFalse(TEXT("Recognized tags are never rendered as glyphs"),Run.Text.Contains(TEXT("<")));
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroEvolutionChoiceLayoutTest, "ProjectA.UI.HeroEvolutionChoice",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FHeroEvolutionChoiceLayoutTest::RunTest(const FString& Parameters)
+{
+    NativeBattleUITests::FFixture F;
+    FURL URL;URL.AddOption(TEXT("game=/Script/Engine.GameModeBase"));F.World->SetGameMode(URL);F.World->InitializeActorsForPlay(URL);
+    auto* Hero=F.World->SpawnActor<ABattleUnitBase>();
+    FUnitDefinition Source;Source.SkillClasses={UHeroFinalGrowthPassiveSkill::StaticClass()};F.Table->AddRow(TEXT("HeroChoice"),Source);
+    const auto* Units=LoadObject<UDataTable>(nullptr,TEXT("/Game/Data/DT_Units.DT_Units"));
+    if (!TestNotNull(TEXT("Existing unit table"),Units)) return false;
+    for (const FName Name:{FName(TEXT("BlackKnight")),FName(TEXT("SpellBlade"))})
+    {
+        const auto* Row=Units->FindRow<FUnitDefinition>(Name,TEXT("Choice render"),false);
+        if (!TestNotNull(TEXT("Final evolution row exists"),Row)) return false;
+        F.Table->AddRow(Name,*Row);
+    }
+    FDataTableRowHandle Row;Row.DataTable=F.Table;Row.RowName=TEXT("HeroChoice");FString Error;
+    if (!TestTrue(TEXT("Initialize selection source"),Hero->InitializeUnit(Row,EBattleTeam::Player,2,Error))) return false;
+    Hero->bIsPartyHero=true;
+    auto* Growth=CastChecked<UHeroFinalGrowthPassiveSkill>(Hero->GetEquippedSkills()[0]);
+    Growth->NextUnitRow=TEXT("BlackKnight");Growth->AlternateUnitRow=TEXT("SpellBlade");Growth->RequiredParticipations=1;Growth->TotalParticipations=1;
+    auto* PC=F.World->SpawnActor<AAutoBattlePlayerController>();PC->SetPlayer(NewObject<ULocalPlayer>(GEngine));
+    auto* Choice=CreateWidget<UHeroEvolutionChoiceWidget>(PC);Choice->Configure(*Hero->HeroEvolution);
+    const auto Widget=Choice->TakeWidget();TArray<UWidget*> Children;Choice->WidgetTree->GetAllWidgets(Children);
+    TestEqual(TEXT("Exactly two final-form cards, no close button"),Children.FilterByPredicate([](UWidget* W){return W->IsA<UBasicButton>();}).Num(),2);
+    if (!GUsingNullRHI)
+    {
+        const FVector2D Size(1920,1080);auto* Renderer=new FWidgetRenderer(false);
+        auto* Target=FWidgetRenderer::CreateTargetFor(Size,TF_Bilinear,false);
+        auto Window=SNew(SVirtualWindow).Size(Size);Window->SetContent(Widget);FHittestGrid Grid;
+        Renderer->DrawWindow(Target,Grid,Window,1.f,Size,0.f);
+        TArray<FColor> Pixels;FReadSurfaceDataFlags Flags;Flags.SetLinearToGamma(false);Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels,Flags);
+        TArray64<uint8> PNG;FImageUtils::PNGCompressImageArray(1920,1080,Pixels,PNG);
+        const FString Folder=FPaths::ProjectSavedDir()/TEXT("NativeBattleUI");IFileManager::Get().MakeDirectory(*Folder,true);
+        TestTrue(TEXT("Evolution selection rendered"),FFileHelper::SaveArrayToFile(PNG,*(Folder/TEXT("HeroEvolutionChoice.png"))));
+        BeginCleanup(Renderer);
+    }
     return true;
 }
 #endif

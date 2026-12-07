@@ -3,6 +3,7 @@
 #include "../BattleUnitBase.h"
 #include "../Skills/UnitSkill.h"
 #include "../Skills/HeroGrowthPassiveSkill.h"
+#include "../Skills/HeroStrikeSkill.h"
 #include "../Skills/ElementalistSkill.h"
 #include "../Skills/BasicAttackAPConversionSkill.h"
 #include "UObject/UnrealType.h"
@@ -114,6 +115,13 @@ namespace
             for(const auto* Equipped:Unit->GetEquippedSkills())if(const auto* Growth=Cast<UHeroGrowthPassiveSkill>(Equipped))Evolved|=Growth->bEvolved;
             if(Evolved&&Read(TEXT("EvolvedAttackDamageRatio"),Other))Ratio=Other;
             PhysicalHit(Ratio);
+        }
+        if (const auto* Area = Cast<UHeroAreaStrikeSkill>(Skill))
+        {
+            const double MainRatio = Ratio;
+            Add(TEXT("SECONDARY_DAMAGE"), AD * MainRatio * FMath::Clamp(Area->SplashDamageRatio, 0.f, 1.f));
+            Add(TEXT("SPLASH_PERCENT"), FMath::Clamp(Area->SplashDamageRatio, 0.f, 1.f) * 100.f);
+            Add(TEXT("SPLASH_RADIUS"), Area->SplashRadius);
         }
         if(Read(TEXT("SplashAttackDamageRatio"),Ratio))PhysicalHit(Ratio);
         if(Read(TEXT("PrimaryAttackDamageRatio"),Ratio))

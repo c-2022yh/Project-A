@@ -1,4 +1,5 @@
 #include "BoardManager.h"
+#include "UI/BattleHUDSubsystem.h"
 
 #include "AutoBattleGameMode.h"
 #include "AutoBattlePlayerController.h"
@@ -1064,7 +1065,11 @@ bool ABoardManager::TryPlaceUnitOnTile(ABattleUnitBase* Unit, ABoardTile* Target
     if (IsValid(TargetTile->OccupiedUnit) && !IsValid(OtherUnit))
         return RejectPlacement(TEXT("Target tile is occupied by an unsupported actor."));
     if (!Source.bWasDeployed && !OtherUnit && Mode->GetDeployedPlayerCount() >= Mode->MaxBoardUnits)
-        return RejectPlacement(TEXT("Deployment limit reached. Move an existing unit instead."));
+    {
+        const FString Message = TEXT("\ubc30\uce58 \uac00\ub2a5\ud55c \uc778\uc6d0\uc774 \uac00\ub4dd \ucc3c\uc2b5\ub2c8\ub2e4. \ubc30\uce58\ub41c \uc720\ub2db\uacfc \uad50\uccb4\ud574\uc8fc\uc138\uc694.");
+        if (auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>()) UI->ShowNotice(Message);
+        return RejectPlacement(Message);
+    }
     if (!MoveOrSwapUnits(Source, TargetTile, nullptr, OtherUnit, FailureReason))
         return RejectPlacement(FailureReason);
 

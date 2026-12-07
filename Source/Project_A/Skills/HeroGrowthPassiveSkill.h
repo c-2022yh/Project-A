@@ -12,6 +12,14 @@ class PROJECT_A_API UHeroGrowthPassiveSkill : public UUnitPassiveSkill
     GENERATED_BODY()
 public:
     UHeroGrowthPassiveSkill();
+    // None이면 기존 메시 기반 1회 진화를 유지한다. 행 지정 시 새 DT 형태로 전환한다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hero Growth|Evolution") FName NextUnitRow;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hero Growth|Evolution") FName AlternateUnitRow;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hero Growth|Evolution") TObjectPtr<UAnimMontage> ExitMontage;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hero Growth|Evolution") TObjectPtr<UNiagaraSystem> EvolutionEffect;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hero Growth|Evolution") TObjectPtr<USoundBase> EvolutionSound;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hero Growth|Evolution", meta=(ClampMin="0.01")) float EvolutionEffectScale = 1.f;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hero Growth|Evolution", meta=(ClampMin="0", Units="s")) float TransitionDelay = 0.f;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hero Growth", meta=(ClampMin="0", ToolTip="진화에 필요한 누적 처치 관여 수. 0이면 자동 진화를 사용하지 않는다."))
     int32 RequiredParticipations = 0;
@@ -39,6 +47,16 @@ public:
     virtual USkeletalMesh* GetPersistentBodyMeshOverride() const override;
     virtual void ApplyPersistentVisuals() override;
     virtual bool MergePersistentProgress(const FUnitSkillProgress& Kept, const FUnitSkillProgress& Material, FUnitSkillProgress& Out) const override;
-    virtual void OnKillParticipation(ABattleUnitBase* DefeatedUnit) override;
+    virtual void OnKillParticipation(ABattleUnitBase* DefeatedUnit, const FUnitDamageRequest* KillingDamage = nullptr) override;
     virtual bool ShouldActivate_Implementation(EUnitTrigger Event, const FUnitDamageRequest& Context, const FUnitDamageResult& Result) override;
+};
+
+// 용사 DT 행에 장착한다. 같은 누적 처치 관여 기록으로 최종 형태 두 개 중 하나를 고른다.
+UCLASS(Blueprintable, HideCategories=(Skill))
+class PROJECT_A_API UHeroFinalGrowthPassiveSkill : public UHeroGrowthPassiveSkill
+{
+    GENERATED_BODY()
+public:
+    UHeroFinalGrowthPassiveSkill();
+    virtual FUnitSkillDefinition BuildSettings() const override;
 };

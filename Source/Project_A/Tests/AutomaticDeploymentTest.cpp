@@ -5,6 +5,11 @@
 #include "../BoardManager.h"
 #include "../BoardTile.h"
 #include "../BenchTile.h"
+#include "../Shop/ShopTransactionManager.h"
+#include "../Shop/ShopManager.h"
+#include "../Shop/RosterManager.h"
+#include "../Shop/ItemManager.h"
+#include "../Shop/MainMapShopPlacement.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -88,6 +93,54 @@ bool FAutomaticDeploymentTest::RunTest(const FString& Parameters)
         TestEqual(TEXT("Short bench deploys only available units"),F.Mode->GetDeployedPlayerCount(),1);
         TestTrue(TEXT("Blocked bottom tile is skipped"),F.Players[0]->CurrentTile==F.Board->GetTile(0,1));
         TestTrue(TEXT("Partial roster may still start combat"),F.Mode->CurrentPhase==EGamePhase::Combat);
+    }
+    {
+        FFixture F(3,2);
+        const auto Waiting = F.BenchOrder();
+        Waiting.Last()->bIsPartyHero = true;
+        F.Mode->RequestCombatStart();
+        TestEqual(TEXT("Auto deployment still fills capacity"), F.Mode->GetDeployedPlayerCount(), 2);
+        TestFalse(TEXT("Full board without hero rejects start"), F.Mode->ValidatePartyHeroDeployment());
+        F.Mode->StartCombatPhase();
+        TestTrue(TEXT("Direct start also keeps preparation without hero"), F.Mode->CurrentPhase == EGamePhase::Preparation);
+        TestTrue(TEXT("Hero can replace a deployed unit at full capacity"), F.Board->TryPlaceUnitOnTile(Waiting.Last(), Waiting[0]->CurrentTile));
+        TestTrue(TEXT("Hero on board satisfies start requirement"), F.Mode->ValidatePartyHeroDeployment());
+        F.Mode->StartCombatPhase();
+        TestTrue(TEXT("Combat starts after hero placement"), F.Mode->CurrentPhase == EGamePhase::Combat);
+    }
+    {
+        FFixture F(1,2);
+        F.Mode->StartingPartyHero = F.Players[0]->UnitData;
+        F.Mode->MainMapUnitClass = ABattleUnitBase::StaticClass();
+        if (!TestTrue(TEXT("Starting hero can be granted outside shop catalog"), F.Mode->EnsureStartingPartyHero())) return false;
+        const auto Waiting = F.BenchOrder();
+        const auto* Hero = Waiting.FindByPredicate([](const ABattleUnitBase* Unit) { return Unit->bIsPartyHero; });
+        if (!TestNotNull(TEXT("Starting hero occupies a real bench slot"), Hero)) return false;
+        TestEqual(TEXT("Starting hero is two stars"), (*Hero)->StarLevel, 2);
+        TestTrue(TEXT("Starting hero is waiting, not deployed"), (*Hero)->Placement == EUnitPlacement::Waiting && !(*Hero)->bIsDeployed && !(*Hero)->CurrentTile);
+        TestEqual(TEXT("Initial grant does not deploy units"), F.Mode->GetDeployedPlayerCount(), 0);
+        const int32 Count = F.Mode->BattleUnits.Num();
+        TestTrue(TEXT("Startup retry succeeds"), F.Mode->EnsureStartingPartyHero());
+        TestEqual(TEXT("Startup retry does not duplicate hero"), F.Mode->BattleUnits.Num(), Count);
+        auto* Transactions=F.World->SpawnActor<AShopTransactionManager>();
+        Transactions->Shop=F.World->SpawnActor<AShopManager>();
+        Transactions->Roster=F.World->SpawnActor<ARosterManager>();
+        Transactions->Items=F.World->SpawnActor<AItemManager>();
+        F.Mode->MainMapShop=Transactions; F.Mode->MainMapUnitDefinitions=const_cast<UDataTable*>(F.Players[0]->UnitData.DataTable.Get());
+        auto* Placement=NewObject<UMainMapShopPlacement>(F.Mode);
+        if (!TestTrue(TEXT("Import starting actors into real roster"), Placement->Initialize(*F.Mode,*Transactions->Roster,*Transactions->Items))) return false;
+        auto* HeroActor=*Hero; const FGuid Id=Placement->FindUnitId(HeroActor);
+        FUnitDefinition NewForm=HeroActor->Definition;NewForm.Cost=4;
+        auto* Table=const_cast<UDataTable*>(HeroActor->UnitData.DataTable.Get());Table->AddRow(TEXT("NewForm"),NewForm);
+        auto Target=HeroActor->UnitData;Target.RowName=TEXT("NewForm");FString Error;
+        TestTrue(TEXT("Starting hero can change form"),HeroActor->TransformForEvolution(Target,Error));
+        TestTrue(TEXT("Evolution refreshes roster metadata"),Placement->RefreshEvolvedUnit(HeroActor));
+        FRosterUnit Entry;
+        TestTrue(TEXT("Stable roster ID resolves after evolution"),Transactions->Roster->GetUnit(Id,Entry));
+        TestEqual(TEXT("Roster uses new DT row"),Entry.UnitId,FName(TEXT("NewForm")));
+        TestEqual(TEXT("Roster retains two-star state"),Entry.Stars,2);
+        TestEqual(TEXT("Roster sees new base cost"),Entry.BaseCost,4);
+        TestTrue(TEXT("Actor and roster ID are unchanged"),Placement->GetBattleUnit_Implementation(Id)==HeroActor);
     }
     return true;
 }
