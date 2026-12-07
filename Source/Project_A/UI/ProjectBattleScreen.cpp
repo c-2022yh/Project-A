@@ -361,7 +361,7 @@ void UProjectBattleScreen::RestartCurrentMatch()
 
 void UProjectBattleScreen::ReturnToTitle()
 {
-    if (ClosePauseMenu()) UGameplayStatics::OpenLevel(this, TEXT("/Game/UITestMap/TitleMap"));
+    if (ClosePauseMenu()) UGameplayStatics::OpenLevel(this, TEXT("/Game/Main/TitleMap"));
 }
 
 void UProjectBattleScreen::QuitGame()

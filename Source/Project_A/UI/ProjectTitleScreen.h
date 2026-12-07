@@ -4,6 +4,10 @@
 #include "GameFramework/GameModeBase.h"
 #include "ProjectTitleScreen.generated.h"
 
+class UProjectGameGuide;
+class UProjectUITheme;
+class UVerticalBox;
+
 UCLASS()
 class UProjectTitleScreen : public UUserWidget
 {
@@ -13,7 +17,13 @@ protected:
     virtual TSharedRef<SWidget> RebuildWidget() override;
 
 private:
+    UPROPERTY(Transient) TObjectPtr<UProjectUITheme> Theme;
+    UPROPERTY(Transient) TObjectPtr<UVerticalBox> MenuColumn;
+    UPROPERTY(Transient) TObjectPtr<UProjectGameGuide> Guide;
+
     void StartGame();
+    void OpenGuide();
+    void CloseGuide();
 };
 
 UCLASS()
