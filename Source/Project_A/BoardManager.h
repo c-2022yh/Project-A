@@ -243,6 +243,9 @@ public:
     // 경로에는 출발 칸을 제외하고 도착 칸까지 담는다. 이미 사거리 안이면 빈 경로로 성공한다.
     UFUNCTION(BlueprintCallable, Category="Board|Path")
     bool FindPathToAttackRange(ABattleUnitBase* Unit, ABattleUnitBase* Target, TArray<ABoardTile*>& Path) const;
+    void BuildCombatDistanceMap(ABattleUnitBase* Unit, TMap<ABoardTile*, int32>& Distances) const;
+    EUnitPathResult TryReserveCombatStep(ABattleUnitBase* Unit, ABattleUnitBase* Target, int32 MoveId,
+        ABoardTile*& NextTile, bool bWaitForMovingAllies);
     UFUNCTION(BlueprintCallable, Category="Board|Movement")
     EUnitPathResult TryReserveNextStep(ABattleUnitBase* Unit, ABattleUnitBase* Target, int32 MoveId, ABoardTile*& NextTile);
     UFUNCTION(BlueprintPure, Category="Board|Movement")
@@ -269,7 +272,7 @@ private:
     TMap<TWeakObjectPtr<ABattleUnitBase>, FMoveReservation> Reservations;
     bool bReleasingUnits = false;
     bool OwnsTile(const ABoardTile* Tile) const;
-    bool BuildPath(ABattleUnitBase* Unit, ABattleUnitBase* Target, bool bIgnoreUnits, TArray<ABoardTile*>& Path) const;
+    bool BuildPath(ABattleUnitBase* Unit, ABattleUnitBase* Target, bool bIgnoreUnits, TArray<ABoardTile*>& Path, bool bIgnoreMovingAllies = false) const;
     void ClearTileOccupancy(ABoardTile* Tile);
     void NotifyTileRemoved(ABoardTile* Tile);
 

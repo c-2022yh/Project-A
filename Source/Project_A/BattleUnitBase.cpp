@@ -605,7 +605,7 @@ EUnitPathResult ABattleUnitBase::RequestCombatStep_Implementation(ABattleUnitBas
 {
     NextTile = nullptr;
     if (!IsValid(BoardManager) && IsValid(CurrentTile)) BoardManager = CurrentTile->OwningBoard;
-    return IsValid(BoardManager) ? BoardManager->TryReserveNextStep(this, Target, MoveId, NextTile) : EUnitPathResult::Unavailable;
+    return IsValid(BoardManager) ? BoardManager->TryReserveCombatStep(this, Target, MoveId, NextTile, BlockedSeconds < 0.25f) : EUnitPathResult::Unavailable;
 }
 void ABattleUnitBase::MovementReservationReleased_Implementation(ABoardTile* Tile, int32 MoveId, bool bCompleted)
 {
@@ -645,7 +645,7 @@ void ABattleUnitBase::StopCombat()
     if (GetWorld()) GetWorld()->GetSubsystem<UBattleDamageMeter>()->EndUnit(this);
     StopVictoryPresentation();
     const bool bWasInCombat = bInCombat;
-    bInCombat = false; bCombatStartPending = false; ++CombatGeneration;
+    bInCombat = false; bCombatStartPending = false; bTargetRefreshPending = false; ++CombatGeneration;
     if (SkillPresentation) SkillPresentation->Clear();
     DamageContributors.Empty();
     CancelAction(); CurrentTarget = nullptr;
@@ -657,7 +657,16 @@ void ABattleUnitBase::StopCombat()
         else if (IsValid(CurrentTile) && CurrentTile->OccupiedUnit == this) CurrentTile->ClearTile();
     }
     for (const FPendingTileImpact& Impact : PendingTileImpacts)
-        for (const auto& Preview : Impact.PreviewSystems) if (UNiagaraComponent* Effect = Preview.Get()) Effect->DestroyComponent();
+        for (const auto& Preview : Impact.PreviewSystems)
+            if (UNiagaraComponent* Effect = Preview.Get())
+            {
+                if (IsAlive())
+                {
+                    Effect->SetAutoDestroy(true);
+                    Effect->Deactivate();
+                }
+                else Effect->DestroyComponent();
+            }
     PendingTileImpacts.Reset();
     TArray<FPendingProjectile> Removed = MoveTemp(Projectiles);
     for (const FPendingProjectile& Shot : Removed) ProjectileRemoved(Shot.Id, false);
@@ -727,8 +736,12 @@ void ABattleUnitBase::CancelAction(bool bRefundMana)
 {
     bOverrideAttackSwingSound = false;
     EndSkillVanish();
-    // 사망/전투 종료/라운드 초기화와 시전 취소 시 남은 반짝임도 즉시 정리한다.
-    if (IsValid(SkillCastEffect)) SkillCastEffect->DeactivateImmediate();
+    // Round-end particles finish naturally; combat interruptions still clear immediately.
+    if (IsValid(SkillCastEffect))
+    {
+        if (!bInCombat && IsAlive()) SkillCastEffect->Deactivate();
+        else SkillCastEffect->DeactivateImmediate();
+    }
     bSeparateSkillMontages = bSkillCastingStarted = bSkillReleaseStarted = false;
     ActiveSkillCastingMontage = nullptr;
     ActiveSkillReleaseMontage = nullptr;
@@ -1425,12 +1438,17 @@ void ABattleUnitBase::FindTarget()
     const bool bCompareRoutes = Definition.BasicAttack.Delivery == EUnitAttackDelivery::Melee && IsValid(BoardManager);
     int32 BestSteps = MAX_int32;
     int32 BestDistance = MAX_int32;
-    TArray<ABoardTile*> Path;
+    const bool bHasInRangeEnemy = !ForcedTarget && CombatRoster.ContainsByPredicate([this](const ABattleUnitBase* Unit)
+        { return IsEnemyAttackTarget(Unit) && IsInRange(Unit, FinalStats.AttackRange); });
+    TMap<ABoardTile*, int32> Distances;
+    if (!ForcedTarget && bCompareRoutes && !bHasInRangeEnemy) BoardManager->BuildCombatDistanceMap(this, Distances);
+    int32 OldTargetSteps = MAX_int32;
     for (int32 Index = 0; !ForcedTarget && Index < CombatRoster.Num(); ++Index)
     {
         ABattleUnitBase* Unit = CombatRoster[Index];
         if (!IsEnemyAttackTarget(Unit)) continue;
         const int32 Distance = HexDistance(CurrentTile, Unit->CurrentTile);
+        if (bCompareRoutes && bHasInRangeEnemy && Distance > FinalStats.AttackRange) continue;
         // 예전에 길이 막혔어도 현재 사거리 안으로 들어온 적은 즉시 공격 후보로 복귀한다.
         if (UnreachableTargets.Contains(Index) && Distance > FinalStats.AttackRange) continue;
         int32 Steps = Distance;
@@ -1438,8 +1456,15 @@ void ABattleUnitBase::FindTarget()
         {
             // 실제 보드에서 점유/예약을 피해 사거리까지 가는 칸 수를 비교한다.
             if (Distance <= FinalStats.AttackRange) Steps = 0;
-            else Steps = BoardManager->FindPathToAttackRange(this, Unit, Path) ? Path.Num() : MAX_int32;
+            else
+            {
+                Steps = MAX_int32;
+                for (const auto& Entry : Distances)
+                    if (Entry.Value < Steps && HexDistance(Entry.Key, Unit->CurrentTile) <= FinalStats.AttackRange)
+                        Steps = Entry.Value;
+            }
         }
+        if (Unit == OldTarget) OldTargetSteps = Steps;
         if (Steps > BestSteps) continue;
         if (Steps == BestSteps)
         {
@@ -1451,6 +1476,10 @@ void ABattleUnitBase::FindTarget()
         BestDistance = Distance;
         CurrentTarget = Unit;
     }
+    // In-range enemies always win; otherwise require a two-step improvement to change pursuit.
+    if (!ForcedTarget && bCompareRoutes && BestSteps > 0 && IsEnemyAttackTarget(OldTarget)
+        && OldTargetSteps < MAX_int32 && OldTargetSteps - BestSteps < 2)
+        CurrentTarget = OldTarget;
     if (OldTarget != CurrentTarget)
     {
         for (int32 Index = 0; Index < SkillInstances.Num(); ++Index)
@@ -1461,8 +1490,13 @@ void ABattleUnitBase::FindTarget()
 void ABattleUnitBase::Think()
 {
     if (IsStunned() || ActionState != EUnitActionState::Idle) return;
-    if (ABattleUnitBase* ForcedTarget = GetTauntSource(); ForcedTarget && CurrentTarget != ForcedTarget) FindTarget();
-    if (!IsEnemyAttackTarget(CurrentTarget))
+    ABattleUnitBase* ForcedTarget = GetTauntSource();
+    if (bTargetRefreshPending || (ForcedTarget && CurrentTarget != ForcedTarget))
+    {
+        bTargetRefreshPending = false;
+        FindTarget();
+    }
+    else if (!IsEnemyAttackTarget(CurrentTarget))
     {
         if (!CurrentTarget && RetargetTimer > 0.f) return;
         RetargetTimer = 0.f;
@@ -1496,7 +1530,11 @@ void ABattleUnitBase::Think()
     if (Path == EUnitPathResult::AlreadyInRange) { TryBasicAttack(); return; }
     // 길이 막혔을 때만 재시도를 늦춘다. 타일에 도착하면 같은 틱에 다음 칸을 예약할 수 있다.
     if (Path != EUnitPathResult::ReservedStep)
-        RetargetTimer = FMath::Max(0.05f, Positive(CombatPolicy.RetargetInterval));
+    {
+        const float RetryInterval = FMath::Max(0.05f, Positive(CombatPolicy.RetargetInterval));
+        RetargetTimer = Path == EUnitPathResult::TemporarilyBlocked && BlockedSeconds < 0.25f
+            ? FMath::Min(0.15f, RetryInterval) : RetryInterval;
+    }
     if (Path == EUnitPathResult::ReservedStep)
     {
         // 예약은 보드가 수행하고 유닛은 예약된 인접 빈 타일로만 이동한다.
@@ -1778,7 +1816,7 @@ void ABattleUnitBase::TickAction(float Delta)
                 ActiveActionId = 0; ChangeAction(EUnitActionState::Idle);
                 // 예약한 한 칸을 끝낸 뒤 최신 점유 위치로 다시 선정한다. 이동 도중 목표를 바꾸지 않는다.
                 UnreachableTargets.Reset(); RetargetTimer = 0.f;
-                FindTarget();
+                bTargetRefreshPending = true;
             }
         }
         return;

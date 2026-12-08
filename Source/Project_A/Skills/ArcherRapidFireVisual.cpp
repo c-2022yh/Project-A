@@ -14,7 +14,15 @@ void UArcherRapidFireSkill::ResetRuntime()
 void UArcherRapidFireSkill::ClearRapidFireVisual()
 {
     ClearRapidFireGlow();
-    if (UNiagaraComponent* Effect = RapidFireVisual.Get()) Effect->DestroyComponent();
+    if (UNiagaraComponent* Effect = RapidFireVisual.Get())
+    {
+        if (IsValid(OwnerUnit) && !OwnerUnit->bInCombat && OwnerUnit->IsAlive())
+        {
+            Effect->SetAutoDestroy(true);
+            Effect->Deactivate();
+        }
+        else Effect->DestroyComponent();
+    }
     RapidFireVisual.Reset();
     RapidFireVisualEffectIds.Reset();
     if (IsValid(OwnerUnit))

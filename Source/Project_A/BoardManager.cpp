@@ -1204,7 +1204,7 @@ bool ABoardManager::TryCombatLanding(ABattleUnitBase* Unit, ABattleUnitBase* Tar
         && IsValid(Destination) && Unit->CurrentTile == Destination && Destination->OccupiedUnit == Unit;
 }
 
-bool ABoardManager::BuildPath(ABattleUnitBase* Unit, ABattleUnitBase* Target, bool bIgnoreUnits, TArray<ABoardTile*>& Path) const
+bool ABoardManager::BuildPath(ABattleUnitBase* Unit, ABattleUnitBase* Target, bool bIgnoreUnits, TArray<ABoardTile*>& Path, bool bIgnoreMovingAllies) const
 {
     Path.Reset();
     if (!IsValid(Unit) || !IsValid(Target) || Unit == Target || !Unit->IsAlive() || !Target->IsAlive()
@@ -1231,8 +1231,14 @@ bool ABoardManager::BuildPath(ABattleUnitBase* Unit, ABattleUnitBase* Target, bo
         for (ABoardTile* Neighbor : Neighbors)
         {
             if (Parent.Contains(Neighbor) || Neighbor->bBlocksMovement || Neighbor == Target->CurrentTile) continue;
-            if (!bIgnoreUnits && ((IsValid(Neighbor->OccupiedUnit) && Neighbor->OccupiedUnit != Unit)
-                || (Neighbor->IsReserved() && Neighbor->ReservedUnit != Unit))) continue;
+            const auto BlocksRoute = [Unit, bIgnoreMovingAllies](AActor* Actor)
+            {
+                if (!IsValid(Actor) || Actor == Unit) return false;
+                const ABattleUnitBase* Ally = Cast<ABattleUnitBase>(Actor);
+                return !bIgnoreMovingAllies || !IsValid(Ally) || Ally->TeamType != Unit->TeamType
+                    || Ally->ActionState != EUnitActionState::Moving;
+            };
+            if (!bIgnoreUnits && (BlocksRoute(Neighbor->OccupiedUnit) || BlocksRoute(Neighbor->ReservedUnit))) continue;
             Parent.Add(Neighbor, Current); Queue.Add(Neighbor);
         }
     }
@@ -1244,7 +1250,37 @@ bool ABoardManager::FindPathToAttackRange(ABattleUnitBase* Unit, ABattleUnitBase
 {
     return BuildPath(Unit, Target, false, Path);
 }
+void ABoardManager::BuildCombatDistanceMap(ABattleUnitBase* Unit, TMap<ABoardTile*, int32>& Distances) const
+{
+    Distances.Reset();
+    if (!IsValid(Unit) || !OwnsTile(Unit->CurrentTile) || Unit->CurrentTile->OccupiedUnit != Unit) return;
+    TArray<ABoardTile*> Queue;
+    Queue.Reserve(Tiles.Num());
+    Distances.Reserve(Tiles.Num());
+    Queue.Add(Unit->CurrentTile);
+    Distances.Add(Unit->CurrentTile, 0);
+    for (int32 Head = 0; Head < Queue.Num(); ++Head)
+    {
+        ABoardTile* Current = Queue[Head];
+        const int32 NextDistance = Distances.FindChecked(Current) + 1;
+        for (ABoardTile* Neighbor : GetNeighbors(Current))
+        {
+            if (Distances.Contains(Neighbor) || Neighbor->bBlocksMovement
+                || (IsValid(Neighbor->OccupiedUnit) && Neighbor->OccupiedUnit != Unit)
+                || (Neighbor->IsReserved() && Neighbor->ReservedUnit != Unit)) continue;
+            Distances.Add(Neighbor, NextDistance);
+            Queue.Add(Neighbor);
+        }
+    }
+}
+
 EUnitPathResult ABoardManager::TryReserveNextStep(ABattleUnitBase* Unit, ABattleUnitBase* Target, int32 MoveId, ABoardTile*& NextTile)
+{
+    return TryReserveCombatStep(Unit, Target, MoveId, NextTile, false);
+}
+
+EUnitPathResult ABoardManager::TryReserveCombatStep(ABattleUnitBase* Unit, ABattleUnitBase* Target,
+    int32 MoveId, ABoardTile*& NextTile, bool bWaitForMovingAllies)
 {
     NextTile = nullptr;
     if (bReleasingUnits || !IsValid(Unit) || !IsValid(Target) || MoveId <= 0 || !Unit->bInCombat || !Target->bInCombat
@@ -1269,6 +1305,24 @@ EUnitPathResult ABoardManager::TryReserveNextStep(ABattleUnitBase* Unit, ABattle
         return bTerrainReachable ? EUnitPathResult::TemporarilyBlocked : EUnitPathResult::Unreachable;
     }
     if (Path.IsEmpty()) return EUnitPathResult::AlreadyInRange;
+    // Wait only when the next tile of a substantially shorter route is being vacated by an ally.
+    if (bWaitForMovingAllies && Path.Num() >=
+        FMath::Max(0, ABattleUnitBase::HexDistance(Unit->CurrentTile, Target->CurrentTile) - Unit->FinalStats.AttackRange) + 2)
+    {
+        const bool bMovingAllyNearby = GetNeighbors(Unit->CurrentTile).ContainsByPredicate([Unit](const ABoardTile* Tile)
+        {
+            const ABattleUnitBase* Ally = Cast<ABattleUnitBase>(Tile->OccupiedUnit);
+            return IsValid(Ally) && Ally->TeamType == Unit->TeamType && Ally->ActionState == EUnitActionState::Moving;
+        });
+        TArray<ABoardTile*> UncongestedPath;
+        if (bMovingAllyNearby && BuildPath(Unit, Target, false, UncongestedPath, true)
+            && !UncongestedPath.IsEmpty() && UncongestedPath.Num() + 2 <= Path.Num())
+        {
+            const ABattleUnitBase* Ally = Cast<ABattleUnitBase>(UncongestedPath[0]->OccupiedUnit);
+            if (IsValid(Ally) && Ally->TeamType == Unit->TeamType && Ally->ActionState == EUnitActionState::Moving)
+                return EUnitPathResult::TemporarilyBlocked;
+        }
+    }
     ABoardTile* Destination = Path[0];
     if (!Destination->CanPlaceUnit()) return EUnitPathResult::TemporarilyBlocked;
     // 게임 스레드 한 함수 안에서 검사와 예약을 함께 끝낸다. 중간에 BP/비동기 콜백을 호출하지 않는다.

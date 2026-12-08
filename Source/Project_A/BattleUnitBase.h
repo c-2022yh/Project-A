@@ -369,6 +369,7 @@ private:
     float SkillCastingStartTime = 0.f;
     UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveSkillCastingMontage;
     UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveSkillReleaseMontage;
+    bool bTargetRefreshPending = false;
     float RetargetTimer = 0.f;
     float BlockedSeconds = 0.f;
     float PreCastMana = 0.f;

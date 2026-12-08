@@ -1008,6 +1008,101 @@ bool FBoardMeleeTargetRouteTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCombatDistanceMapTest, "ProjectA.Board.CombatDistanceMap",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCombatDistanceMapTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    FFixture F;
+    ABattleUnitBase* A = F.Spawn(EBattleTeam::Player, F.Board->GetTile(0, 0));
+    ABattleUnitBase* Blocker = F.Spawn(EBattleTeam::Player, F.Board->GetTile(1, 0));
+    ABattleUnitBase* E = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(5, 4));
+    if (!A || !Blocker || !E) return false;
+    F.Board->GetTile(2, 1)->bBlocksMovement = true;
+    A->StartCombat(); Blocker->StartCombat(); E->StartCombat();
+    ABoardTile* Reserved = nullptr;
+    if (!TestTrue(TEXT("Ally reserves a blocking tile"),
+        F.Board->TryReserveNextStep(Blocker, E, 1, Reserved) == EUnitPathResult::ReservedStep)) return false;
+    for (int32 Range : {1, 2, 3})
+    {
+        A->FinalStats.AttackRange = Range;
+        TMap<ABoardTile*, int32> Distances;
+        F.Board->BuildCombatDistanceMap(A, Distances);
+        TestFalse(TEXT("Occupied tile excluded"), Distances.Contains(Blocker->CurrentTile));
+        TestFalse(TEXT("Reserved tile excluded"), Distances.Contains(Reserved));
+        int32 Steps = MAX_int32;
+        for (const auto& Entry : Distances)
+            if (ABattleUnitBase::HexDistance(Entry.Key, E->CurrentTile) <= Range)
+                Steps = FMath::Min(Steps, Entry.Value);
+        TArray<ABoardTile*> Path;
+        const bool bReachable = F.Board->FindPathToAttackRange(A, E, Path);
+        TestEqual(TEXT("Shared distance map matches attack path with occupancy and reservations"),
+            Steps, bReachable ? Path.Num() : MAX_int32);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStablePursuitTest, "ProjectA.Board.StablePursuit",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FStablePursuitTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    FFixture F;
+    ABoardTile* OldTile = F.Board->GetTileByHex(3, 2);
+    ABoardTile* NewTile = F.Board->GetTileByHex(1, 3);
+    OldTile->TeamType = NewTile->TeamType = EBoardTileTeam::Enemy;
+    ABattleUnitBase* A = F.Spawn(EBattleTeam::Player, F.Board->GetTileByHex(-1, 2));
+    ABattleUnitBase* Old = F.Spawn(EBattleTeam::Enemy, OldTile);
+    ABattleUnitBase* New = F.Spawn(EBattleTeam::Enemy, NewTile);
+    if (!A || !Old || !New) return false;
+    TArray<ABoardTile*> OldPath, NewPath;
+    if (!F.Board->FindPathToAttackRange(A, Old, OldPath) || !F.Board->FindPathToAttackRange(A, New, NewPath)) return false;
+    if (!TestEqual(TEXT("Alternative saves just one step"), OldPath.Num() - NewPath.Num(), 1)) return false;
+    A->StartCombat(); Old->StartCombat(); New->StartCombat();
+    A->CurrentTarget = Old;
+    A->Tick(0.01f);
+    TestTrue(TEXT("Small route improvement does not change pursuit"), A->CurrentTarget == Old);
+    TestTrue(TEXT("Pursuit still moves immediately"), A->ActionState == EUnitActionState::Moving);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMovingAllyDetourTest, "ProjectA.Board.MovingAllyDetour",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMovingAllyDetourTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    for (bool bMoving : {false, true})
+    {
+        FFixture F;
+        const TArray<FIntPoint> Open = {{0,0}, {1,0}, {2,0}, {3,0}, {0,1}, {0,2}, {1,2}, {2,2}, {3,1}};
+        for (ABoardTile* Tile : F.Board->Tiles)
+            Tile->bBlocksMovement = !Open.Contains(FIntPoint(Tile->HexQ, Tile->HexR));
+        ABoardTile* EnemyTile = F.Board->GetTileByHex(3, 0);
+        EnemyTile->TeamType = EBoardTileTeam::Enemy;
+        ABattleUnitBase* A = F.Spawn(EBattleTeam::Player, F.Board->GetTileByHex(0, 0));
+        ABattleUnitBase* Ally = F.Spawn(EBattleTeam::Player, F.Board->GetTileByHex(1, 0));
+        ABattleUnitBase* E = F.Spawn(EBattleTeam::Enemy, EnemyTile);
+        if (!A || !Ally || !E) return false;
+        A->StartCombat(); Ally->StartCombat(); E->StartCombat();
+        if (bMoving)
+        {
+            Ally->Tick(0.01f);
+            if (!TestTrue(TEXT("Blocking ally starts moving"), Ally->ActionState == EUnitActionState::Moving)) return false;
+        }
+        A->Tick(0.01f);
+        if (bMoving)
+        {
+            TestTrue(TEXT("Briefly waits instead of taking a large detour"), A->ActionState == EUnitActionState::Idle);
+            TestNull(TEXT("Wait does not reserve occupied or speculative tiles"), F.Reservation(A));
+            A->Tick(0.15f);
+            A->Tick(0.15f);
+            TestTrue(TEXT("Wait is bounded even if ally has not cleared the route"), A->ActionState == EUnitActionState::Moving);
+        }
+        else TestTrue(TEXT("Stationary ally triggers immediate detour"), A->ActionState == EUnitActionState::Moving);
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBoardTargetFallbackTest, "ProjectA.Board.TargetFallback",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FBoardTargetFallbackTest::RunTest(const FString& Parameters)
