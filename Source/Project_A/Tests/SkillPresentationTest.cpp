@@ -429,6 +429,11 @@ bool FStunVictoryInstancesTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Victory continues until result duration"), A->IsVictoryAnimationActive());
     A->Tick(0.2f);
     TestFalse(TEXT("Victory stops at result end"), A->IsVictoryAnimationActive());
+    TestTrue(TEXT("Final victory montage starts"), A->PlayVictoryAnimation(0.f, true) > 0.f);
+    A->Tick(120.f);
+    TestTrue(TEXT("Final victory persists while result remains open"), A->IsVictoryAnimationActive());
+    A->StopCombat();
+    TestFalse(TEXT("Explicit stop clears final victory loop"), A->IsVictoryAnimationActive());
     A->Definition.Animations.StunMontage = Montage;
     A->StartCombat();
     FUnitStatModifier Stun; Stun.bStun = true; A->AddModifier(TEXT("Stun"), Stun, 5.f);

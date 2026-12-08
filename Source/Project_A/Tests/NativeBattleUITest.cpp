@@ -512,16 +512,19 @@ bool FHeroEvolutionChoiceLayoutTest::RunTest(const FString& Parameters)
     for (auto* Child : Buttons)
     {
         auto* Button = CastChecked<UBasicButton>(Child);
-        if (Button->HoverAction) Candidate = Button;
-        else Confirm = Button;
+        TestFalse(TEXT("Hover cannot change profession information"), bool(Button->HoverAction));
+        const auto* Root = Cast<UPanelWidget>(Button->WidgetTree->RootWidget);
+        if (Root && Root->GetChildrenCount() && Root->GetChildAt(0)->IsA<UTextBlock>()) Confirm = Button;
+        else Candidate = Button;
     }
-    if (!TestNotNull(TEXT("Candidate hover"), Candidate) || !TestNotNull(TEXT("Confirmation"), Confirm)) return false;
-    TestFalse(TEXT("Must select before confirming"), Confirm->GetIsEnabled());
-    Candidate->HoverAction();
-    TestEqual(TEXT("Hover never commits a profession"), Requests, 0);
+    if (!TestNotNull(TEXT("Click candidate"), Candidate) || !TestNotNull(TEXT("Confirmation"), Confirm)) return false;
+    TestTrue(TEXT("Default choice can be confirmed immediately"), Confirm->GetIsEnabled());
+    const auto* ConfirmLabel = CastChecked<UTextBlock>(CastChecked<UPanelWidget>(Confirm->WidgetTree->RootWidget)->GetChildAt(0));
+    TestTrue(TEXT("Black knight is selected initially"), ConfirmLabel->GetText().ToString().Contains(TEXT("흑기사")));
     Candidate->Action();
     TestEqual(TEXT("Card click only selects"), Requests, 0);
     TestTrue(TEXT("Selection enables confirmation"), Confirm->GetIsEnabled());
+    TestTrue(TEXT("Click switches to rune swordsman"), ConfirmLabel->GetText().ToString().Contains(TEXT("룬 검사")));
     Confirm->Action();
     TestEqual(TEXT("Confirmation commits once"), Requests, 1);
     TestEqual(TEXT("Selected final form is submitted"), RequestedIndex, 1);

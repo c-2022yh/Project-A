@@ -37,7 +37,7 @@ TSharedRef<SWidget> UHeroEvolutionChoiceWidget::RebuildWidget()
         auto* Title = UProjectUITheme::Label(Tree, LOCTEXT("Title", "용사의 전직을 선택하세요"), 28, UProjectUITheme::Gold, true);
         Title->SetJustification(ETextJustify::Center);
         Main->AddChildToVerticalBox(Title)->SetPadding(FMargin(0, 0, 0, 12));
-        auto* Hint = UProjectUITheme::Label(Tree, LOCTEXT("Hint", "카드에 마우스를 올려 정보를 확인하세요. 원하는 직업을 선택한 뒤 전직을 확정하세요."), 16, UProjectUITheme::Muted);
+        auto* Hint = UProjectUITheme::Label(Tree, LOCTEXT("ClickHint", "카드를 클릭해 직업과 정보를 선택한 뒤 전직을 확정하세요."), 16, UProjectUITheme::Muted);
         Hint->SetAutoWrapText(true);
         Main->AddChildToVerticalBox(Hint)->SetPadding(FMargin(0, 0, 0, 20));
         const auto Options = Source.IsValid() ? Source->GetEvolutionOptions() : TArray<FDataTableRowHandle>();
@@ -96,7 +96,6 @@ TSharedRef<SWidget> UHeroEvolutionChoiceWidget::RebuildWidget()
             Label->SetJustification(ETextJustify::Center);
             Content->AddChildToVerticalBox(Label)->SetPadding(FMargin(0, 12, 0, 4));
             Button->SetBody(Content);
-            Button->HoverAction = [this, RowHandle = Options[Index], Stars] { UnitInfo->Configure(RowHandle, Stars); };
             Button->Action = [this, Index, Name, RowHandle = Options[Index], Stars]
             {
                 SelectedIndex = Index;
@@ -111,7 +110,11 @@ TSharedRef<SWidget> UHeroEvolutionChoiceWidget::RebuildWidget()
             CardSlot->SetVerticalAlignment(VAlign_Top);
             CardSlot->SetPadding(FMargin(0, 0, 10, 0));
         }
-        if (!Options.IsEmpty()) UnitInfo->Configure(Options[0], Stars);
+        int32 DefaultIndex = INDEX_NONE;
+        for (int32 Index = 0; Index < Options.Num(); ++Index)
+            if (Options[Index].RowName == TEXT("BlackKnight")) DefaultIndex = Index;
+        if (DefaultIndex == INDEX_NONE && !CandidateButtons.IsEmpty()) DefaultIndex = 0;
+        if (CandidateButtons.IsValidIndex(DefaultIndex)) CandidateButtons[DefaultIndex]->Action();
         auto* ConfirmSize = Tree.ConstructWidget<USizeBox>();
         ConfirmSize->SetWidthOverride(360);
         ConfirmSize->SetHeightOverride(48);

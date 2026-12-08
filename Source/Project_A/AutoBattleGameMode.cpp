@@ -45,7 +45,13 @@ void AAutoBattleGameMode::ChangePhase(EGamePhase Phase)
 {
     CurrentPhase = Phase;
     if (Phase != EGamePhase::Combat)
-        for (ABattleUnitBase* Unit : BattleUnits) if (IsValid(Unit)) Unit->StopCombat();
+        for (ABattleUnitBase* Unit : BattleUnits) if (IsValid(Unit))
+        {
+            const FTransform FinalTransform = Unit->GetActorTransform();
+            Unit->StopCombat();
+            if (Phase == EGamePhase::Victory && bManagedTestFinished)
+                Unit->SetActorTransform(FinalTransform, false, nullptr, ETeleportType::TeleportPhysics);
+        }
     if (Phase != EGamePhase::Preparation) bPreparationActive = false;
     if (Phase != EGamePhase::Combat) bBattleResultPending = false;
     OnPhaseChanged.Broadcast(Phase);
@@ -736,6 +742,13 @@ void AAutoBattleGameMode::FinishManagedCombatResolution(FGuid Encounter, bool Ti
         UE_LOG(LogTemp, Display, TEXT("MANAGED_DEFEAT: round=%d progressionStopped=1 restartReady=1"), CurrentRound);
         return;
     }
+    if (CurrentRound == 5)
+    {
+        // 최종 결과는 배치/체력을 복원하지 않고 전투 종료 장면 위에 표시한다.
+        CallManaged(TEXT("NotifyCombatResolutionCompleted"), [Encounter](UFunction* F, uint8* P) { ManagedRoundBridge::Guid(F, P, TEXT("CompletedEncounterId"), Encounter); });
+        CallManaged(TEXT("ConfirmProgressionToReward"), [Encounter](UFunction* F, uint8* P) { ManagedRoundBridge::Guid(F, P, TEXT("CompletedEncounterId"), Encounter); });
+        return;
+    }
     if (RoundClearBanner.IsValid()) RoundClearBanner->SetVisibility(EVisibility::Collapsed);
     ChangePhase(EGamePhase::RoundClear);
     if (BoardManager->HasSavedPlayerFormation() || !BoardManager->LastFormationFailureReason.IsEmpty())
@@ -751,8 +764,7 @@ void AAutoBattleGameMode::FinishManagedCombatResolution(FGuid Encounter, bool Ti
 void AAutoBattleGameMode::ManagedFinalPolicyRequested(FGuid Encounter)
 {
     if (!bManagedBridgeReady || Encounter != ManagedEncounterId || CurrentRound != 5) return;
-    if(!RestoreManagedUnits()){ManagedError(TEXT("Final participant reset failed; progression blocked"));return;}
-    // 마지막 전투의 승리 연출 후 보상 선택 없이 최종 결과로 넘어간다.
+    // 보상과 배치 복원 없이 최종 결과로 넘어간다.
     CallManaged(TEXT("ResolveFinalRoundPolicy"), [Encounter](UFunction* F, uint8* P) {
         ManagedRoundBridge::Guid(F, P, TEXT("CompletedEncounterId"), Encounter); ManagedRoundBridge::Bool(F, P, TEXT("bGrantFinalReward"), false);
     });
@@ -775,12 +787,18 @@ void AAutoBattleGameMode::ManagedPhaseChanged(uint8 Previous, uint8 Current)
     RefreshRoundDisplay();
     if (Current == 5)
     {
-        if(!RestoreManagedUnits()){ManagedError(TEXT("Final reset failed"));return;}
+        if (bManagedTestFinished) return;
         bManagedTestFinished = true;
         bEncounterReady = false;
         bPreparationActive = false;
         StatusMessage = TEXT("All rounds cleared!");
         ChangePhase(EGamePhase::Victory);
+        if (BoardManager) BoardManager->SetInteractionLocked(TEXT("FinalVictory"), true);
+        if (auto* PC = Cast<AAutoBattlePlayerController>(UGameplayStatics::GetPlayerController(this, 0))) PC->ClearSelection();
+        if (const auto* Records = ParticipantRecords())
+            for (const auto& Record : *Records)
+                if (Record.EncounterId == ManagedEncounterId && Record.Team == EBattleTeam::Player && IsValid(Record.Unit) && Record.Unit->IsAlive())
+                    Record.Unit->PlayVictoryAnimation(0.f, true);
         SetBattleHUDHiddenForResult(true);
         RefreshRoundDisplay();
         UE_LOG(LogTemp, Display, TEXT("MANAGED_FINISHED: rounds=%d sameUnits=%d noR6=1"), CurrentRound, BattleUnits.Num());

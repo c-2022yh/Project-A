@@ -91,16 +91,21 @@ void ABattleUnitBase::RefreshStatusPresentation()
     }
 }
 
-float ABattleUnitBase::PlayVictoryAnimation(float DurationSeconds)
+float ABattleUnitBase::PlayVictoryAnimation(float DurationSeconds, bool bLoopUntilStopped)
 {
     UAnimMontage* Montage = Definition.Animations.VictoryMontage;
     UAnimInstance* Anim = Body ? Body->GetAnimInstance() : nullptr;
     if (!IsAlive() || bInCombat || ActionState != EUnitActionState::Idle || !Montage || !Anim) return 0.f;
-    if (ActiveVictoryMontage == Montage && VictoryPresentationRemaining > 0.f) return 0.f;
+    if (ActiveVictoryMontage == Montage && IsVictoryAnimationActive())
+    {
+        bLoopVictoryPresentation |= bLoopUntilStopped;
+        return 0.f;
+    }
     StopVictoryPresentation();
     const float Played = Anim->Montage_Play(Montage);
     if (Played <= 0.f) return 0.f;
     ActiveVictoryMontage = Montage;
+    bLoopVictoryPresentation = bLoopUntilStopped;
     VictoryPresentationRemaining = FMath::IsFinite(DurationSeconds) && DurationSeconds > 0.f ? DurationSeconds : Played;
     UnitStatusPresentation::LoopSections(Anim, Montage);
     return Played;
@@ -112,14 +117,15 @@ void ABattleUnitBase::StopVictoryPresentation()
         if (UAnimInstance* Anim = Body->GetAnimInstance()) Anim->Montage_Stop(0.1f, ActiveVictoryMontage);
     ActiveVictoryMontage = nullptr;
     VictoryPresentationRemaining = 0.f;
+    bLoopVictoryPresentation = false;
 }
 
 void ABattleUnitBase::TickStatusPresentation(float Delta)
 {
     RefreshStatusPresentation();
-    if (VictoryPresentationRemaining <= 0.f) return;
-    VictoryPresentationRemaining -= Delta;
-    if (VictoryPresentationRemaining <= 0.f || !IsAlive() || bInCombat || ActionState != EUnitActionState::Idle)
+    if (!IsVictoryAnimationActive()) return;
+    if (!bLoopVictoryPresentation) VictoryPresentationRemaining -= Delta;
+    if ((!bLoopVictoryPresentation && VictoryPresentationRemaining <= 0.f) || !IsAlive() || bInCombat || ActionState != EUnitActionState::Idle)
     { StopVictoryPresentation(); return; }
     if (Body)
         if (UAnimInstance* Anim = Body->GetAnimInstance())

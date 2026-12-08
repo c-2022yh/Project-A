@@ -52,6 +52,9 @@ void ABoardManager::BeginPlay()
 // [ì§„í–‰ ?°ê²° ê²½ê³„] ì¤€ë¹?ì§„ìž… ???€ê¸°ì„ ?™ê¸°?? ê²°ê³¼ ì§„ìž… ??ë°°ì¹˜ ë³µê?ë¥??˜í–‰?œë‹¤. ?ë§¤/?©ì„±/??ë³´ìƒ ?±ë¡ ?¤ì—???±ìž¥ ?ŒíŠ¸ê°€ ë³„ë„ ?™ê¸°?”ë? ?”ì²­?œë‹¤.
 void ABoardManager::HandleGamePhaseChanged(EGamePhase Phase)
 {
+    if (Phase == EGamePhase::Victory)
+        if (const auto* Mode = GetWorld()->GetAuthGameMode<AAutoBattleGameMode>(); Mode && Mode->bManagedTestFinished)
+            return;
     if (Phase == EGamePhase::Combat) bFormationRestoreCompleted = false;
     // Initial GameMode setup positions units before StartPreparationPhase broadcasts this event.
     // Future roster/reward owners should call SynchronizeBenchOccupancy after registering new waiting units.

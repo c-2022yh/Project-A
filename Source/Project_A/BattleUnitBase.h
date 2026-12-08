@@ -139,8 +139,8 @@ public:
     // 초기화와 배치가 끝난 뒤 호출한다. 재생 실패/미설정은 0, 성공은 재생 시간을 반환한다.
     UFUNCTION(BlueprintCallable, Category="Unit|Visual") float PlaySpawnAnimation();
     // StopCombat 뒤에 호출한다. 재생에 성공하면 몽타주 길이를 반환한다.
-    UFUNCTION(BlueprintCallable, Category="Unit|Visual") float PlayVictoryAnimation(float DurationSeconds = 0.f);
-    UFUNCTION(BlueprintPure, Category="Unit|Visual") bool IsVictoryAnimationActive() const { return VictoryPresentationRemaining > 0.f; }
+    UFUNCTION(BlueprintCallable, Category="Unit|Visual") float PlayVictoryAnimation(float DurationSeconds = 0.f, bool bLoopUntilStopped = false);
+    UFUNCTION(BlueprintPure, Category="Unit|Visual") bool IsVictoryAnimationActive() const { return bLoopVictoryPresentation || VictoryPresentationRemaining > 0.f; }
     UFUNCTION(BlueprintPure, Category="Unit|State") bool HasArmorBreak() const;
     UFUNCTION(BlueprintPure, Category="Unit|State") bool HasMagicResistBreak() const;
     UFUNCTION(BlueprintCallable, Category="Unit|Stats") void RecalculateStats();
@@ -328,6 +328,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveStunMontage = nullptr;
     UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveVictoryMontage = nullptr;
     float VictoryPresentationRemaining = 0.f;
+    bool bLoopVictoryPresentation = false;
     bool bStunEffectRequested = false;
     EUnitPlacement PreparationPlacement = EUnitPlacement::Unplaced;
     FUnitDamageRequest TriggerContext;
