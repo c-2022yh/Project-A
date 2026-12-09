@@ -52,6 +52,13 @@ Plugins/**/Binaries/*
 # Builds
 Build/*
 
+# Packaged builds, distribution archives, and generated previews
+/Windows/
+/WindowsNoEditor/
+/output/
+/Windows*.zip
+/*_Windows.zip
+
 # Whitelist PakBlacklist-<BuildConfiguration>.txt files
 !Build/*/
 Build/*/**

@@ -30,8 +30,8 @@ int32 UBattleHUDWidget::PaintInventory(const FGeometry& G,FSlateWindowElementLis
     FPainter P{G,E,L,DesignScale,*Style};
     const float W=RegionRects[0].Right-RegionRects[0].Left,H=RegionRects[0].Bottom-RegionRects[0].Top;
     P.Box(PanelRect(0,0,W,H),Style->Background,12,Style->Outline);
-    P.Box(PanelRect(W-62,14,50,28),Style->Card,4,Style->Outline);P.Text(TEXT("설정"),W-54,19,Style->InventoryFonts.SettingsButton);
-    FBattleHUDHit Settings;Settings.Region=EBattleHUDRegion::Inventory;Settings.Action=EBattleHUDAction::AudioSettings;Settings.Key=TEXT("Audio.Open");Settings.Rect=PanelRect(W-62,14,50,28);AddHit(Settings);
+    P.Box(PanelRect(W-62,14,50,28),Style->Card,4,Style->Outline);P.Text(TEXT("메뉴"),W-54,19,Style->InventoryFonts.SettingsButton);
+    FBattleHUDHit Settings;Settings.Region=EBattleHUDRegion::Inventory;Settings.Action=EBattleHUDAction::PauseMenu;Settings.Key=TEXT("Menu.Open");Settings.Rect=PanelRect(W-62,14,50,28);AddHit(Settings);
     P.Text(TEXT("아이템"),14,14,Style->InventoryFonts.Heading);
     auto* Manager=GetTransactions(); if(!Manager || !Manager->Items)return P.Layer;
     TArray<FName> Ids; TMap<FName,int32> Counts;

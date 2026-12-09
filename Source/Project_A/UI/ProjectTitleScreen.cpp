@@ -12,7 +12,11 @@
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
+#include "Components/ScaleBox.h"
 #include "Components/SizeBox.h"
+#include "Engine/Texture2D.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -47,6 +51,14 @@ void AddShowcaseUnit(UWorld& World, const UDataTable& Units, FName Id, FVector L
 }
 }
 
+UProjectTitleScreen::UProjectTitleScreen(const FObjectInitializer& ObjectInitializer)
+    : Super(ObjectInitializer)
+{
+    static ConstructorHelpers::FObjectFinder<UTexture2D> LogoAsset(
+        TEXT("/Game/Art/UI/Title/Logo_HeroAppearance_v1.Logo_HeroAppearance_v1"));
+    TitleLogo = LogoAsset.Object;
+}
+
 TSharedRef<SWidget> UProjectTitleScreen::RebuildWidget()
 {
     if (WidgetTree && !WidgetTree->RootWidget)
@@ -65,17 +77,18 @@ TSharedRef<SWidget> UProjectTitleScreen::RebuildWidget()
         Theme = NewObject<UProjectUITheme>(this);
         Theme->Initialize();
         MenuColumn = WidgetTree->ConstructWidget<UVerticalBox>();
-        auto* Heading = UProjectUITheme::Label(*WidgetTree, LOCTEXT("Heading", "PROJECT A"), 60, UProjectUITheme::Text, true);
-        MenuColumn->AddChildToVerticalBox(Heading);
-        auto* Rule = WidgetTree->ConstructWidget<UBorder>();
-        Rule->SetBrushColor(UProjectUITheme::Gold);
-        auto* Line = WidgetTree->ConstructWidget<USizeBox>();
-        Line->SetWidthOverride(87.f);
-        Line->SetHeightOverride(2.f);
-        Line->SetContent(Rule);
-        auto* LineSlot = MenuColumn->AddChildToVerticalBox(Line);
-        LineSlot->SetHorizontalAlignment(HAlign_Left);
-        LineSlot->SetPadding(FMargin(3.f, 12.f, 0.f, 34.f));
+        auto* Logo = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("TitleLogo"));
+        Logo->SetBrushFromTexture(TitleLogo, true);
+        auto* LogoScale = WidgetTree->ConstructWidget<UScaleBox>();
+        LogoScale->SetStretch(EStretch::ScaleToFit);
+        LogoScale->SetContent(Logo);
+        auto* LogoFrame = WidgetTree->ConstructWidget<USizeBox>();
+        LogoFrame->SetWidthOverride(450.f);
+        LogoFrame->SetHeightOverride(150.f);
+        LogoFrame->SetVisibility(ESlateVisibility::HitTestInvisible);
+        LogoFrame->SetContent(LogoScale);
+        UProjectUITheme::Pin(*Canvas, *LogoFrame, FVector2D(0.085, 0.56),
+            FVector2D(0.5, 1.f), FVector2D(130.f, -28.f));
 
         const auto AddMenuButton = [this](const FText& Label, TFunction<void()> Action, float TopPadding)
         {
@@ -97,8 +110,7 @@ TSharedRef<SWidget> UProjectTitleScreen::RebuildWidget()
         {
             UKismetSystemLibrary::QuitGame(this, GetOwningPlayer(), EQuitPreference::Quit, false);
         }, MenuButtonGap);
-        // Offset the center alignment by half the added height to keep the title and start button in place.
-        UProjectUITheme::Pin(*Canvas, *MenuColumn, FVector2D(0.085, 0.53), FVector2D(0, 0.5), FVector2D(0, MenuButtonHeight + MenuButtonGap));
+        UProjectUITheme::Pin(*Canvas, *MenuColumn, FVector2D(0.085, 0.56), FVector2D::ZeroVector, FVector2D::ZeroVector);
     }
     return Super::RebuildWidget();
 }

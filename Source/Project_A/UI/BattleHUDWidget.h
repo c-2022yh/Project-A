@@ -16,7 +16,7 @@ struct FUnitDefinition;
 DECLARE_MULTICAST_DELEGATE_OneParam(FBattleUISoundRequested, USoundBase*);
 
 enum class EBattleHUDRegion : uint8 { Inventory, Meter, Info, Shop, Tooltip, Result, Settings, StartCombat };
-enum class EBattleHUDAction : uint8 { None, Buy, Reroll, Lock, Reward, CloseInfo, Item, Skill, Damage, StartCombat, Restart, AudioSettings, CloseAudioSettings, AudioVolume, ResetAudio, ReturnToTitle };
+enum class EBattleHUDAction : uint8 { None, Buy, Reroll, Lock, Reward, CloseInfo, Item, Skill, Damage, StartCombat, Restart, AudioSettings, CloseAudioSettings, AudioVolume, ResetAudio, ReturnToTitle, PauseMenu };
 struct FBattleHUDHit
 {
     EBattleHUDRegion Region = EBattleHUDRegion::Shop;

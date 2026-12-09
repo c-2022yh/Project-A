@@ -301,10 +301,11 @@ FReply UBattleHUDWidget::Wheel(EBattleHUDRegion Region,const FPointerEvent& E)
 void UBattleHUDWidget::Execute(const FBattleHUDHit& Hit)
 {
     if (!Hit.bEnabled) return;
+    if(Hit.Action==EBattleHUDAction::PauseMenu){GetWorld()->GetSubsystem<UBattleHUDSubsystem>()->TogglePauseMenu();return;}
     if(Hit.Action==EBattleHUDAction::AudioSettings){SetAudioSettingsOpen(!bAudioSettingsOpen);return;}
     if(Hit.Action==EBattleHUDAction::CloseAudioSettings){SetAudioSettingsOpen(false);return;}
     if(Hit.Action==EBattleHUDAction::ResetAudio){if(auto* Audio=UBattleAudioSubsystem::Find(this))Audio->ResetVolumes();return;}
-    if(Hit.Action==EBattleHUDAction::ReturnToTitle){UGameplayStatics::OpenLevel(this,TEXT("/Game/Main/TitleMap"));return;}
+    if(Hit.Action==EBattleHUDAction::ReturnToTitle){UGameplayStatics::OpenLevel(this,TEXT("/Game/UITestMap/TitleLineupPreview"));return;}
     if(Hit.Action==EBattleHUDAction::StartCombat||Hit.Action==EBattleHUDAction::Restart)
     {
         if(auto* PC=Cast<AAutoBattlePlayerController>(GetOwningPlayer()))

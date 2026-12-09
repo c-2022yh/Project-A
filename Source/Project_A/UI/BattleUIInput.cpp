@@ -50,6 +50,12 @@ bool AAutoBattlePlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
     auto* UI = GetWorld() ? GetWorld()->GetSubsystem<UBattleHUDSubsystem>() : nullptr;
     if (!bUseNativeBattleHUD || !UI || !UI->IsActive()) return Super::InputKey(Params);
+    if (Params.Key == EKeys::Escape)
+    {
+        if (Params.Event == IE_Pressed) UI->HandleEscape();
+        return true;
+    }
+    if (UI->IsPauseMenuOpen()) return true;
     if(UI->GetHUD()->IsItemDragActive())
     {
         if((Params.Key==EKeys::Escape || Params.Key==EKeys::RightMouseButton) && Params.Event==IE_Pressed)
@@ -57,8 +63,6 @@ bool AAutoBattlePlayerController::InputKey(const FInputKeyEventArgs& Params)
         if(Params.Key==EKeys::LeftMouseButton)
         {if(Params.Event==IE_Released)UI->GetHUD()->FinishItemDrag();return true;}
     }
-    if (Params.Key == EKeys::Escape && Params.Event == IE_Pressed)
-    { if(UI->GetHUD()->IsAudioSettingsOpen()){UI->GetHUD()->SetAudioSettingsOpen(false);return true;}CancelUnitDrag(); ClearSelection(); return true; }
     if (Params.Key != EKeys::LeftMouseButton) return Super::InputKey(Params);
     if (Params.Event == IE_Released && IsUnitDragActive())
     {
