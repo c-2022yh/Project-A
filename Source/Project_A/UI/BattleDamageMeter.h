@@ -22,6 +22,8 @@ struct PROJECT_A_API FBattleDamageEntry
     UPROPERTY(BlueprintReadOnly) float Magical = 0.f;
     UPROPERTY(BlueprintReadOnly) float TrueDamage = 0.f;
     float Total() const { return Physical + Magical + TrueDamage; }
+    // 현재 HUD는 물리·마법 두 종류만 표시한다. 내부 전투 기록의 전체 합계와 분리한다.
+    float PhysicalAndMagicTotal() const { return Physical + Magical; }
 };
 
 // Actor 파괴 후에도 마지막 전투의 표시용 스냅샷을 유지한다. 경제 로스터를 소유하지 않는다.

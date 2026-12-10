@@ -26,6 +26,7 @@ namespace UnitSkillTests
         static FUnitDefinition Data()
         {
             FUnitDefinition Result; Result.BaseStats.MaxHealth = 1000.f; Result.BaseStats.AttackDamage = 10.f;
+            Result.BaseStats.AbilityPower = 100.f; // AP 전용 기사·마법사 효과의 기준 주문력.
             Result.BaseStats.CriticalChance = 0.f; Result.BaseStats.AttackRange = 4;
             Result.BaseStats.MovementSpeed = 0.f; return Result;
         }

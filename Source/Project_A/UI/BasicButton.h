@@ -26,6 +26,7 @@ public:
     FBasicButtonClicked OnClicked;
 
     TFunction<void()> Action;
+    TFunction<void()> HoverAction;
 
 protected:
     virtual TSharedRef<SWidget> RebuildWidget() override;
@@ -48,4 +49,5 @@ private:
 
     UFUNCTION()
     void Clicked();
+    UFUNCTION() void Hovered();
 };

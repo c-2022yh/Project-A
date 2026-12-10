@@ -167,7 +167,7 @@ void AShopTransactionManager::FlushMergePresentations()
                 const FShopMatchState Match = GetMatchState();
                 if (IsValid(Result) && Result->IsAlive() && !Result->bInCombat && Result->StarLevel == 2
                     && Match.Round == Round && Match.CanManageBoard())
-                    Result->ReceiveMerged(Locations, MissingCount);
+                    Result->PlayMergePresentation(Locations, MissingCount);
             };
             if (Presentation.IntroSeconds > 0.f)
             {
@@ -329,6 +329,8 @@ bool AShopTransactionManager::GetSellQuote(FGuid UnitId, int32& Price) const
         || (Match.CanTrade() && Match.Round != Shop->LastPreparedRound)) return false;
     FRosterUnit Unit;
     if (!Roster->GetUnit(UnitId, Unit)) return false;
+    if (const auto* Actor = IUnitPlacement::Execute_GetBattleUnit(Roster->Placement.GetObject(), UnitId))
+        if (Actor->bIsPartyHero) return false;
     const EUnitLocation Location = Roster->GetPosition(UnitId).Location;
     if (Location == EUnitLocation::None || (Match.Phase == EShopPhase::Combat && Location != EUnitLocation::Bench)) return false;
     Price = Shop->GetSellValue(Unit);
@@ -345,6 +347,8 @@ ETransactionResult AShopTransactionManager::RequestSell(FGuid UnitId)
 
     FRosterUnit Unit;
     if (!Roster->GetUnit(UnitId, Unit)) return ETransactionResult::InvalidSelection;
+    if (const auto* Actor = IUnitPlacement::Execute_GetBattleUnit(Roster->Placement.GetObject(), UnitId))
+        if (Actor->bIsPartyHero) return ETransactionResult::ChangeRejected;
     const EUnitLocation Location = Roster->GetPosition(UnitId).Location;
     if (Location == EUnitLocation::None) return ETransactionResult::Unavailable;
     if (Match.Phase == EShopPhase::Combat && Location != EUnitLocation::Bench) return ETransactionResult::WrongPhase;

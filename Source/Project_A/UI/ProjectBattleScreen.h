@@ -71,7 +71,6 @@ private:
     UPROPERTY(Transient) TObjectPtr<UTextBlock> Gold;
     UPROPERTY(Transient) TObjectPtr<UTextBlock> Round;
     UPROPERTY(Transient) TObjectPtr<UTextBlock> ProfileText;
-    UPROPERTY(Transient) TObjectPtr<UTextBlock> Feedback;
     UPROPERTY(Transient) TObjectPtr<UTextBlock> RewardSummary;
     UPROPERTY(Transient) TObjectPtr<UBasicButton> Reroll;
     UPROPERTY(Transient) TObjectPtr<UBasicButton> Lock;

@@ -2,6 +2,9 @@
 #include "Misc/AutomationTest.h"
 #include "../Skills/HeroGrowthPassiveSkill.h"
 #include "../Skills/HeroStrikeSkill.h"
+#include "../Skills/HeroEvolutionComponent.h"
+#include "TimerManager.h"
+#include "Misc/ScopeExit.h"
 #include "../BattleUnitBase.h"
 #include "../BoardTile.h"
 #include "UnitSkillTestTypes.h"
@@ -217,7 +220,7 @@ bool FHeroGrowthCompositionTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Direct skill killing hit"), F.Hero->CommitSkillEffect(CastId)); F.Hero->FinishAction(CastId);
         TestTrue(TEXT("Direct skill kills without a basic attack"), F.Enemy->bIsDead);
         TestEqual(TEXT("Active lifesteal preserved"), F.Hero->CurrentHP, 110.f);
-        TestEqual(TEXT("Passive credits direct skill kill exactly once"), FFixture::Growth(F.Hero)->TotalParticipations, 1);
+        TestEqual(TEXT("Passive awards exactly two credits for a direct hero skill kill"), FFixture::Growth(F.Hero)->TotalParticipations, 2);
     }
     {
         FFixture F; FUnitDefinition Row = FFixture::Data(true); Row.SkillClasses = {UHeroGrowthPassiveSkill::StaticClass()};
@@ -259,6 +262,61 @@ bool FHeroGrowthReadinessTest::RunTest(const FString& Parameters)
     FDataTableRowHandle Handle; Handle.DataTable = F.Table; Handle.RowName = TEXT("Hero"); FString Error;
     TestTrue(TEXT("Explicit initialization creates a fresh identity"), F.Hero->InitializeUnit(Handle, EBattleTeam::Player, 1, Error));
     TestEqual(TEXT("Fresh skill starts at zero, not copied from prior identity"), FFixture::Growth(F.Hero)->TotalParticipations, 0);
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroTwoStageEvolutionTest, "ProjectA.Unit.HeroGrowth.TwoStageRowsAndEquipment",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FHeroTwoStageEvolutionTest::RunTest(const FString& Parameters)
+{
+    using namespace HeroGrowthTests;
+    FFixture F;
+    auto* Growth = FFixture::Growth(F.Hero); F.Hero->bIsPartyHero = true;
+    const uint64 SavedFrame = GFrameCounter;
+    ON_SCOPE_EXIT { GFrameCounter = SavedFrame; };
+    Growth->NextUnitRow = TEXT("Warrior"); Growth->RequiredParticipations = 1;
+    FUnitDefinition Warrior = FFixture::Data(true);
+    Warrior.BaseStats.MaxHealth = 700; Warrior.BaseStats.AttackDamage = 60; Warrior.BaseStats.StartMana = 15;
+    Warrior.SkillClasses = {UHeroStrikeSkill::StaticClass(), UHeroFinalGrowthPassiveSkill::StaticClass()};
+    F.Table->AddRow(TEXT("Warrior"), Warrior);
+    auto Final = Warrior; Final.BaseStats.MaxHealth = 1000; Final.SkillClasses = {UHeroStrikeSkill::StaticClass()};
+    F.Table->AddRow(TEXT("BlackKnight"), Final); F.Table->AddRow(TEXT("RuneKnight"), Final);
+    // 기존 방식대로 직접 막타가 아닌 처치 관여로 진화 조건을 달성한다.
+    FFixture::Damage(F.Hero, F.Enemy, 10); FFixture::Damage(F.Ally, F.Enemy, 10000);
+    TestEqual(TEXT("Assist is recorded outside the replaceable passive"), F.Hero->HeroEvolution->TotalParticipations, 1);
+    F.Hero->StopCombat();
+    if (!TestTrue(TEXT("Hero is restored to its preparation tile"), F.Hero->ResetForRound())) return false;
+    FUnitStatModifier Equipment; Equipment.AttackDamage = 12;
+    F.Hero->ApplyUpgrade(TEXT("ShopEquipment"), Equipment);
+    F.Hero->EquipmentQuery.BindLambda([] { return TArray<FName>{TEXT("Sword")}; });
+    const auto Position = F.Hero->GetActorTransform(); auto* Tile = F.Hero->CurrentTile.Get();
+    if (!TestNotNull(TEXT("Hero has a preparation tile"), Tile)) return false;
+    auto* Evolution = F.Hero->HeroEvolution.Get();
+    TestTrue(TEXT("Ready first stage begins"), Evolution->BeginEvolution(0));
+    TestEqual(TEXT("Form does not change before exit finishes"), F.Hero->UnitID, FName(TEXT("Hero")));
+    F.World->GetTimerManager().Tick(.1f);
+    TestEqual(TEXT("Intermediate DT row replaces the form"), F.Hero->UnitID, FName(TEXT("Warrior")));
+    auto* FinalGrowth = Cast<UHeroFinalGrowthPassiveSkill>(FFixture::Growth(F.Hero));
+    if (!TestNotNull(TEXT("Intermediate form has its own passive"), FinalGrowth)) return false;
+    TestEqual(TEXT("Cumulative credit survives passive replacement"), FinalGrowth->TotalParticipations, 1);
+    TestTrue(TEXT("Actor and tile remain reciprocal"), F.Hero->CurrentTile == Tile && Tile->OccupiedUnit == F.Hero);
+    TestTrue(TEXT("Transform remains unchanged"), F.Hero->GetActorTransform().Equals(Position));
+    TestEqual(TEXT("Equipped modifier survives row change"), F.Hero->FinalStats.AttackDamage, 72.f);
+    TestEqual(TEXT("Equipped item IDs survive row change"), F.Hero->GetEquippedItems().Num(), 1);
+    TestEqual(TEXT("New form starts at full health"), F.Hero->CurrentHP, F.Hero->FinalStats.MaxHealth);
+    TestEqual(TEXT("New form uses its starting mana"), F.Hero->CurrentMana, 15.f);
+    FinalGrowth->NextUnitRow = TEXT("BlackKnight"); FinalGrowth->AlternateUnitRow = TEXT("RuneKnight");
+    FinalGrowth->RequiredParticipations = 2; FinalGrowth->TotalParticipations = 2; Evolution->RecordParticipation(2);
+    TestEqual(TEXT("Final stage offers two forms"), Evolution->GetEvolutionOptions().Num(), 2);
+    TestFalse(TEXT("Invalid final choice rejected"), Evolution->BeginEvolution(2));
+    TestEqual(TEXT("Rejected choice keeps current form"), F.Hero->UnitID, FName(TEXT("Warrior")));
+    TestTrue(TEXT("Second choice begins"), Evolution->BeginEvolution(1));
+    ++GFrameCounter;
+    F.World->GetTimerManager().Tick(.1f);
+    TestEqual(TEXT("Selected final form applied"), F.Hero->UnitID, FName(TEXT("RuneKnight")));
+    TestNull(TEXT("Final form needs no growth passive"), FFixture::Growth(F.Hero));
+    TestFalse(TEXT("Final form cannot evolve again"), Evolution->IsEvolutionPending());
+    TestEqual(TEXT("Growth record remains available after final evolution"), Evolution->TotalParticipations, 2);
+    TestEqual(TEXT("Equipment survives both evolutions"), F.Hero->FinalStats.AttackDamage, 72.f);
     return true;
 }
 #endif

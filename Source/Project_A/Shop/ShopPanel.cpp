@@ -388,7 +388,7 @@ void UShopPanel::DrawItemsAndUnitActions(AHUD& HUD, const AShopTransactionManage
     FRosterUnit Unit;
     if (!Roster.GetUnit(Selected, Unit)) return;
     DrawText(HUD, FString::Printf(TEXT("%s %d*"), *UnitLabel(*Manager.Shop, Unit.UnitId), Unit.Stars), GoldColor, X, HeaderY);
-    AddButton(HUD, TEXT("Sell"), { EAction::Sell, { X, ActionY }, { 70, 26 }, 0, Selected },
+    AddButton(HUD, TEXT("방출"), { EAction::Sell, { X, ActionY }, { 70, 26 }, 0, Selected },
         bManageBoard || (bManageBench && !bSelectedBoardUnit));
     TArray<FName> Equipment;
     Roster.GetUnitEquipment(Unit.Id, Equipment);
@@ -560,11 +560,17 @@ void UShopPanel::HandleInput(const FInputKeyEventArgs& Event)
         if (Target.IsValid())
         {
             const ETransactionResult Result = Manager->RequestEquip(Target, Item);
-            Feedback = Result == ETransactionResult::NoSpace
-                ? TEXT("장착 슬롯이 가득 찼습니다.\n기물당 최대 3개까지 장착할 수 있습니다.") : ResultText(Result);
+            if (Result != ETransactionResult::Success)
+            {
+                const FString Message = Result == ETransactionResult::NoSpace
+                    ? TEXT("장착 슬롯이 가득 찼습니다. 기물당 최대 3개까지 장착할 수 있습니다.")
+                    : TEXT("보드에 배치된 아군에게 아이템을 놓아주세요.");
+                if (auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>()) UI->ShowNotice(Message);
+            }
             if (Result == ETransactionResult::Success) Selected = Target;
         }
-        else Feedback = TEXT("보드에 배치된 아군에게 아이템을 놓아주세요.");
+        else if (auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>())
+            UI->ShowNotice(TEXT("보드에 배치된 아군에게 아이템을 놓아주세요."));
         return;
     }
     if (Event.Event != IE_Pressed && Event.Event != IE_DoubleClick) return;
@@ -619,8 +625,16 @@ void UShopPanel::RunAction(const FButton& Button, AShopTransactionManager& Manag
         case EAction::Reward: Result = Manager.RequestReward(Button.Index, Button.Revision); break;
         case EAction::InventoryPage: ItemPage += Button.Index; break;
     }
-    Feedback = Button.Action == EAction::Reward && Result == ETransactionResult::Success
-        ? TEXT("Reward received.") : ResultText(Result);
-    if (Button.Action == EAction::Reward && Result == ETransactionResult::NoSpace)
-        Feedback = TEXT("벤치가 가득 찼습니다.\n기물을 판매하거나 보드로 옮긴 뒤\n보상을 다시 선택하세요.");
+    if (Result != ETransactionResult::Success)
+    {
+        FString Message;
+        switch (Result)
+        {
+            case ETransactionResult::InsufficientGold: Message = TEXT("골드가 부족합니다."); break;
+            case ETransactionResult::NoSpace: Message = TEXT("대기석 또는 장착 슬롯이 가득 찼습니다."); break;
+            case ETransactionResult::WrongPhase: Message = TEXT("현재 단계에서는 사용할 수 없습니다."); break;
+            default: Message = TEXT("처리할 수 없습니다. 배치와 현재 상태를 확인해주세요."); break;
+        }
+        if (auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>()) UI->ShowNotice(Message);
+    }
 }

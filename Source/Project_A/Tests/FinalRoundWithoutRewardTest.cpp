@@ -3,6 +3,7 @@
 #include "Misc/ScopeExit.h"
 #include "../AutoBattleGameMode.h"
 #include "../UnifiedRoundManager.h"
+#include "../BattleUnitBase.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -67,6 +68,26 @@ bool FFinalRoundWithoutRewardTest::RunTest(const FString& Parameters)
             Mode->bManagedBridgeReady = true;
             Mode->ManagedEncounterId = Encounter;
             Mode->CurrentRound = 5;
+            auto* Units = NewObject<UDataTable>(World);
+            Units->RowStruct = FUnitDefinition::StaticStruct();
+            Units->AddRow(TEXT("Survivor"), FUnitDefinition());
+            auto* Survivor = World->SpawnActor<ABattleUnitBase>();
+            FDataTableRowHandle UnitRow;
+            UnitRow.DataTable = Units;
+            UnitRow.RowName = TEXT("Survivor");
+            FString Error;
+            if (!TestTrue(TEXT("Final survivor initialized"), Survivor->InitializeUnit(UnitRow, EBattleTeam::Player, 1, Error))) return false;
+            Survivor->SetActorLocation(FVector(300, 400, 50));
+            Survivor->CurrentHP = 37.f;
+            Survivor->bInCombat = true;
+            const FTransform FinalTransform = Survivor->GetActorTransform();
+            Mode->BattleUnits.Add(Survivor);
+            Mode->bManagedParticipantsRestored = false;
+            auto& Snapshot = Flow->RoundParticipantSnapshots.AddDefaulted_GetRef();
+            Snapshot.Unit = Survivor;
+            Snapshot.Team = EBattleTeam::Player;
+            Snapshot.EncounterId = Encounter;
+            Snapshot.Transform = FTransform::Identity;
             Mode->ManagedFinalPolicyRequested(FGuid::NewGuid());
             TestEqual(TEXT("Stale encounter cannot finish match"), Flow->CurrentPhase, uint8(3));
             Mode->ManagedFinalPolicyRequested(Encounter);
@@ -77,6 +98,10 @@ bool FFinalRoundWithoutRewardTest::RunTest(const FString& Parameters)
             Mode->ManagedPhaseChanged(3, 5);
             TestTrue(TEXT("Final result is victory"), Mode->CurrentPhase == EGamePhase::Victory);
             TestTrue(TEXT("Match reports finished"), Mode->bManagedTestFinished);
+            TestTrue(TEXT("Final battlefield position is preserved"), Survivor->GetActorTransform().Equals(FinalTransform));
+            TestEqual(TEXT("Survivor is not healed for another round"), Survivor->CurrentHP, 37.f);
+            TestFalse(TEXT("Final survivor stops fighting"), Survivor->bInCombat);
+            TestFalse(TEXT("Final result skips participant restoration"), Mode->bManagedParticipantsRestored);
         }
     }
     return true;

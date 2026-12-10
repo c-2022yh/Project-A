@@ -1,5 +1,6 @@
 #include "BattleHUDSubsystem.h"
 #include "BattleHUDWidget.h"
+#include "BattleNoticeWidget.h"
 #include "BattleHUDStyle.h"
 #include "../Audio/BattleAudioSubsystem.h"
 #include "../AutoBattlePlayerController.h"
@@ -24,9 +25,9 @@ void UBattleHUDSubsystem::Tick(float DeltaTime)
     // 테스트 맵은 팀원 UI를 사용하고 기존 맵의 HUD는 유지한다.
     const auto* ShopPanel = GetWorld()->GetSubsystem<UShopPanel>();
     if ((ShopPanel && ShopPanel->UsesWidgetScreen()) || !PC || !PC->IsLocalController() || !PC->GetLocalPlayer() || !PC->bUseNativeBattleHUD)
-    { if(Mode)Mode->SetUnifiedBattleHUDActive(false); if (HUD) { HUD->RemoveFromParent(); HUD = nullptr; } return; }
+    { ResetPauseMenu(); if(Mode)Mode->SetUnifiedBattleHUDActive(false); if (HUD) { HUD->RemoveFromParent(); HUD = nullptr; } return; }
     if (!Cast<AAutoBattleGameMode>(GetWorld()->GetAuthGameMode())) return;
-    if (HUD && HUD->GetOwningPlayer() != PC) { HUD->RemoveFromParent(); HUD = nullptr; }
+    if (HUD && HUD->GetOwningPlayer() != PC) { ResetPauseMenu(); HUD->RemoveFromParent(); HUD = nullptr; }
     if (!HUD)
     {
         HUD = CreateWidget<UBattleHUDWidget>(PC, UBattleHUDWidget::StaticClass());
@@ -37,12 +38,27 @@ void UBattleHUDSubsystem::Tick(float DeltaTime)
         Input.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
         PC->SetInputMode(Input);
     }
+    RegisterPauseInput();
     Mode->SetUnifiedBattleHUDActive(true);
 }
 void UBattleHUDSubsystem::Deinitialize()
-{ if (HUD) HUD->RemoveFromParent(); HUD = nullptr; Transactions.Reset(); Super::Deinitialize(); }
+{ ResetPauseMenu(); if (Notice) Notice->RemoveFromParent(); Notice = nullptr; if (HUD) HUD->RemoveFromParent(); HUD = nullptr; Transactions.Reset(); Super::Deinitialize(); }
+void UBattleHUDSubsystem::ShowNotice(const FString& Message)
+{
+    if (!GetWorld() || !GetWorld()->GetGameViewport() || GetWorld()->GetNetMode() == NM_DedicatedServer || Message.IsEmpty()) return;
+    auto* PC = Cast<AAutoBattlePlayerController>(GetWorld()->GetFirstPlayerController());
+    if (!PC || !PC->IsLocalController() || !PC->GetLocalPlayer()) return;
+    if (Notice && Notice->GetOwningPlayer() != PC) { Notice->RemoveFromParent(); Notice = nullptr; }
+    if (!Notice)
+    {
+        Notice = CreateWidget<UBattleNoticeWidget>(PC);
+        Notice->AddToViewport(80);
+    }
+    Notice->Style = PC->BattleHUDStyle ? PC->BattleHUDStyle.Get() : HUD ? HUD->Style.Get() : NewObject<UBattleHUDStyle>(Notice);
+    Notice->ShowNotice(Message);
+}
 bool UBattleHUDSubsystem::IsActive() const { return HUD && HUD->IsInViewport(); }
-bool UBattleHUDSubsystem::IsOverUI(FVector2D Point) const { return IsActive() && HUD->IsOverUI(Point); }
+bool UBattleHUDSubsystem::IsOverUI(FVector2D Point) const { return IsActive() && (bPausedByMenu || HUD->IsOverUI(Point)); }
 AShopTransactionManager* UBattleHUDSubsystem::GetTransactions()
 {
     if (Transactions.IsValid() && Transactions->IsConfigured()) return Transactions.Get();

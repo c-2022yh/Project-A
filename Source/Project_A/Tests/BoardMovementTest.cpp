@@ -4,6 +4,7 @@
 #include "../BoardTile.h"
 #include "../BattleUnitBase.h"
 #include "../Skills/BlackfeatherArrowRainSkill.h"
+#include "../Skills/MeleeSplashPassiveSkill.h"
 #include "../Skills/AssassinShadowStrikeSkill.h"
 #include "../Skills/DirectionalMeleeSkills.h"
 #include "../Skills/ElementalistSkill.h"
@@ -78,6 +79,81 @@ namespace BoardMovementTests
     };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUnitTauntTest, "ProjectA.Unit.Taunt.TargetLifecycle",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FUnitTauntTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    FFixture F;
+    F.Board->GetTile(2, 2)->TeamType = EBoardTileTeam::Enemy;
+    F.Board->GetTile(2, 1)->TeamType = EBoardTileTeam::Player;
+    F.Board->GetTile(5, 4)->TeamType = EBoardTileTeam::Player;
+    auto* Victim = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(2, 2));
+    auto* Near = F.Spawn(EBattleTeam::Player, F.Board->GetTile(2, 1));
+    auto* Knight = F.Spawn(EBattleTeam::Player, F.Board->GetTile(5, 4));
+    if (!Victim || !Near || !Knight) return false;
+    for (auto* Unit : {Victim, Near, Knight}) Unit->StartCombat();
+    Victim->CurrentTarget = Near;
+    TestFalse(TEXT("Friendly taunt rejected"), Victim->ApplyTaunt(Victim, 3.f));
+    TestFalse(TEXT("Zero duration rejected"), Victim->ApplyTaunt(Knight, 0.f));
+    TestTrue(TEXT("Enemy taunt accepted"), Victim->ApplyTaunt(Knight, 3.f));
+    TestTrue(TEXT("Taunt immediately overrides a nearer enemy"), Victim->CurrentTarget == Knight);
+    Victim->Tick(0.01f);
+    TestTrue(TEXT("Normal path comparison cannot overwrite taunt"), Victim->CurrentTarget == Knight);
+    TestTrue(TEXT("Taunted enemy moves toward caster"), F.Reservation(Victim) != nullptr);
+    Victim->ApplyTaunt(Near, 1.f);
+    TestTrue(TEXT("Latest taunt replaces source and releases previous move reservation"),
+        Victim->GetTauntSource() == Near && !F.Reservation(Victim));
+    Victim->Tick(1.1f);
+    TestNull(TEXT("Taunt expires"), Victim->GetTauntSource());
+    TestTrue(TEXT("Expiry selects a nearby enemy rather than restoring old source"), Victim->CurrentTarget == Near);
+    Victim->ApplyTaunt(Knight, 3.f);
+    FUnitDamageRequest Kill; Kill.RawDamage = 100000.f; Kill.Type = EUnitDamageType::TrueDamage;
+    Knight->ReceiveDamage(Kill);
+    Victim->Tick(0.01f);
+    TestNull(TEXT("Dead taunter is immediately invalid"), Victim->GetTauntSource());
+    TestTrue(TEXT("Surviving enemy becomes target after taunter dies"), Victim->CurrentTarget == Near);
+    Victim->ApplyTaunt(Near, 3.f);
+    Victim->StopCombat();
+    TestNull(TEXT("Combat stop clears taunt"), Victim->GetTauntSource());
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FJudgmentShieldTest, "ProjectA.Unit.DirectionalMelee.JudgmentShield",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FJudgmentShieldTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    for (const int32 Stars : {1, 2})
+    {
+    FFixture F;
+    ABoardTile* Origin = F.Board->GetTile(2, 2);
+    ABoardTile* Front = F.Board->GetTileByHex(Origin->HexQ + 1, Origin->HexR);
+    Origin->TeamType = EBoardTileTeam::Player; Front->TeamType = EBoardTileTeam::Enemy;
+    auto* Caster = F.Spawn(EBattleTeam::Player, Origin, 100.f, UDarkKnightJudgmentSkill::StaticClass());
+    auto* Enemy = F.Spawn(EBattleTeam::Enemy, Front);
+    if (!Caster || !Enemy) return false;
+    Caster->SetStarLevel(Stars);
+    Caster->StartCombat(); Enemy->StartCombat();
+    Caster->FinalStats.AbilityPower = 175.f;
+    auto* Skill = CastChecked<UDarkKnightJudgmentSkill>(Caster->GetEquippedSkills()[0]);
+    Skill->OneStarShieldAt100AP = 300.f; Skill->TwoStarShieldAt100AP = 500.f; Skill->ShieldSeconds = 2.f;
+    const float ExpectedShield = Stars == 2 ? 875.f : 525.f;
+    Skill->ShieldPresentation.Glow.Strength = 1.f;
+    Caster->CurrentTarget = Enemy; Caster->GainMana(80.f);
+    if (!TestTrue(TEXT("Judgment begins"), Caster->TryCastSkill())) return false;
+    TestEqual(TEXT("Shield uses current AP and per-star BP coefficient"), Caster->CurrentShield, ExpectedShield);
+    FUnitDamageRequest Kill; Kill.RawDamage = 100000.f; Enemy->ReceiveDamage(Kill);
+    Caster->CommitSkillEffect(Caster->ActiveActionId); Caster->FinishAction(Caster->ActiveActionId);
+    TestEqual(TEXT("Shield remains even when strike has no surviving victims"), Caster->CurrentShield, ExpectedShield);
+    TestEqual(TEXT("Shield visual survives end of cast"), Caster->SkillPresentation->GetActiveStateVisualCount(), 1);
+    Caster->Tick(2.01f);
+    TestEqual(TEXT("Shield expires at configured duration"), Caster->CurrentShield, 0.f);
+    TestEqual(TEXT("Shield visual clears with shield"), Caster->SkillPresentation->GetActiveStateVisualCount(), 0);
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectionalMeleeSkillTest, "ProjectA.Unit.DirectionalMelee.LockedCastTiles",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FDirectionalMeleeSkillTest::RunTest(const FString& Parameters)
@@ -140,6 +216,11 @@ bool FDirectionalMeleeSkillTest::RunTest(const FString& Parameters)
         TestEqual(TEXT("Behind primary tile"), BackUnit->CurrentHP, bSpear ? 860.f : 1000.f);
         if (bDarkKnight)
         {
+            TestEqual(TEXT("Judgment grants AP shield at cast start"), Caster->CurrentShield,
+                Caster->FinalStats.AbilityPower * 2.f);
+            TestTrue(TEXT("All surviving judgment victims are taunted, outside tile is not"),
+                FrontUnit->GetTauntSource() == Caster && LeftUnit->GetTauntSource() == Caster
+                && RightUnit->GetTauntSource() == Caster && !BackUnit->GetTauntSource());
             TestEqual(TEXT("Each judgment victim gets exactly one impact, duplicate notify ignored"),JudgmentImpacts,3);
             TestEqual(TEXT("Judgment impact sound plays once for three victims"),JudgmentSounds,1);
             TestTrue(TEXT("Judgment stuns only its three occupied tiles"),
@@ -927,6 +1008,101 @@ bool FBoardMeleeTargetRouteTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCombatDistanceMapTest, "ProjectA.Board.CombatDistanceMap",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCombatDistanceMapTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    FFixture F;
+    ABattleUnitBase* A = F.Spawn(EBattleTeam::Player, F.Board->GetTile(0, 0));
+    ABattleUnitBase* Blocker = F.Spawn(EBattleTeam::Player, F.Board->GetTile(1, 0));
+    ABattleUnitBase* E = F.Spawn(EBattleTeam::Enemy, F.Board->GetTile(5, 4));
+    if (!A || !Blocker || !E) return false;
+    F.Board->GetTile(2, 1)->bBlocksMovement = true;
+    A->StartCombat(); Blocker->StartCombat(); E->StartCombat();
+    ABoardTile* Reserved = nullptr;
+    if (!TestTrue(TEXT("Ally reserves a blocking tile"),
+        F.Board->TryReserveNextStep(Blocker, E, 1, Reserved) == EUnitPathResult::ReservedStep)) return false;
+    for (int32 Range : {1, 2, 3})
+    {
+        A->FinalStats.AttackRange = Range;
+        TMap<ABoardTile*, int32> Distances;
+        F.Board->BuildCombatDistanceMap(A, Distances);
+        TestFalse(TEXT("Occupied tile excluded"), Distances.Contains(Blocker->CurrentTile));
+        TestFalse(TEXT("Reserved tile excluded"), Distances.Contains(Reserved));
+        int32 Steps = MAX_int32;
+        for (const auto& Entry : Distances)
+            if (ABattleUnitBase::HexDistance(Entry.Key, E->CurrentTile) <= Range)
+                Steps = FMath::Min(Steps, Entry.Value);
+        TArray<ABoardTile*> Path;
+        const bool bReachable = F.Board->FindPathToAttackRange(A, E, Path);
+        TestEqual(TEXT("Shared distance map matches attack path with occupancy and reservations"),
+            Steps, bReachable ? Path.Num() : MAX_int32);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStablePursuitTest, "ProjectA.Board.StablePursuit",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FStablePursuitTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    FFixture F;
+    ABoardTile* OldTile = F.Board->GetTileByHex(3, 2);
+    ABoardTile* NewTile = F.Board->GetTileByHex(1, 3);
+    OldTile->TeamType = NewTile->TeamType = EBoardTileTeam::Enemy;
+    ABattleUnitBase* A = F.Spawn(EBattleTeam::Player, F.Board->GetTileByHex(-1, 2));
+    ABattleUnitBase* Old = F.Spawn(EBattleTeam::Enemy, OldTile);
+    ABattleUnitBase* New = F.Spawn(EBattleTeam::Enemy, NewTile);
+    if (!A || !Old || !New) return false;
+    TArray<ABoardTile*> OldPath, NewPath;
+    if (!F.Board->FindPathToAttackRange(A, Old, OldPath) || !F.Board->FindPathToAttackRange(A, New, NewPath)) return false;
+    if (!TestEqual(TEXT("Alternative saves just one step"), OldPath.Num() - NewPath.Num(), 1)) return false;
+    A->StartCombat(); Old->StartCombat(); New->StartCombat();
+    A->CurrentTarget = Old;
+    A->Tick(0.01f);
+    TestTrue(TEXT("Small route improvement does not change pursuit"), A->CurrentTarget == Old);
+    TestTrue(TEXT("Pursuit still moves immediately"), A->ActionState == EUnitActionState::Moving);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMovingAllyDetourTest, "ProjectA.Board.MovingAllyDetour",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMovingAllyDetourTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    for (bool bMoving : {false, true})
+    {
+        FFixture F;
+        const TArray<FIntPoint> Open = {{0,0}, {1,0}, {2,0}, {3,0}, {0,1}, {0,2}, {1,2}, {2,2}, {3,1}};
+        for (ABoardTile* Tile : F.Board->Tiles)
+            Tile->bBlocksMovement = !Open.Contains(FIntPoint(Tile->HexQ, Tile->HexR));
+        ABoardTile* EnemyTile = F.Board->GetTileByHex(3, 0);
+        EnemyTile->TeamType = EBoardTileTeam::Enemy;
+        ABattleUnitBase* A = F.Spawn(EBattleTeam::Player, F.Board->GetTileByHex(0, 0));
+        ABattleUnitBase* Ally = F.Spawn(EBattleTeam::Player, F.Board->GetTileByHex(1, 0));
+        ABattleUnitBase* E = F.Spawn(EBattleTeam::Enemy, EnemyTile);
+        if (!A || !Ally || !E) return false;
+        A->StartCombat(); Ally->StartCombat(); E->StartCombat();
+        if (bMoving)
+        {
+            Ally->Tick(0.01f);
+            if (!TestTrue(TEXT("Blocking ally starts moving"), Ally->ActionState == EUnitActionState::Moving)) return false;
+        }
+        A->Tick(0.01f);
+        if (bMoving)
+        {
+            TestTrue(TEXT("Briefly waits instead of taking a large detour"), A->ActionState == EUnitActionState::Idle);
+            TestNull(TEXT("Wait does not reserve occupied or speculative tiles"), F.Reservation(A));
+            A->Tick(0.15f);
+            A->Tick(0.15f);
+            TestTrue(TEXT("Wait is bounded even if ally has not cleared the route"), A->ActionState == EUnitActionState::Moving);
+        }
+        else TestTrue(TEXT("Stationary ally triggers immediate detour"), A->ActionState == EUnitActionState::Moving);
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBoardTargetFallbackTest, "ProjectA.Board.TargetFallback",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FBoardTargetFallbackTest::RunTest(const FString& Parameters)
@@ -991,6 +1167,102 @@ bool FStepArrivalRetargetTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Arrival selects newly adjacent enemy"), A->CurrentTarget == Near);
         TestNull(TEXT("No unnecessary side step reserved"), F.Reservation(A));
         TestTrue(TEXT("Adjacent enemy is attacked immediately"), A->ActionState == EUnitActionState::BasicAttack);
+    }
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMeleeSplashPassiveTest,"ProjectA.Unit.MeleeSplash.FlanksAndFatalPrimary",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FMeleeSplashPassiveTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    for(const FIntPoint Direction:{FIntPoint(1,0),FIntPoint(0,1),FIntPoint(-1,1),FIntPoint(-1,0),FIntPoint(0,-1),FIntPoint(1,-1)})
+    for(bool Fatal:{false,true})
+    {
+        FFixture F;auto* Origin=F.Board->GetTile(2,2);const int32 Q=Origin->HexQ,R=Origin->HexR;
+        const int32 DQ=Direction.X,DR=Direction.Y;
+        auto* Front=F.Board->GetTileByHex(Q+DQ,R+DR);
+        auto* Left=F.Board->GetTileByHex(Q+DQ+DR,R-DQ);
+        auto* Right=F.Board->GetTileByHex(Q-DR,R+DQ+DR);
+        if(!Front||!Left||!Right){AddError(TEXT("Complete splash pattern required"));return false;}
+        Origin->TeamType=EBoardTileTeam::Enemy;for(auto* Tile:{Front,Left,Right})Tile->TeamType=EBoardTileTeam::Player;
+        auto* Attacker=F.Spawn(EBattleTeam::Enemy,Origin,100.f,UMeleeSplashPassiveSkill::StaticClass());
+        auto* Main=F.Spawn(EBattleTeam::Player,Front);
+        auto* A=F.Spawn(EBattleTeam::Player,Left);auto* B=F.Spawn(EBattleTeam::Player,Right);
+        if(!Attacker||!Main||!A||!B)return false;
+        for(auto* Unit:{Attacker,Main,A,B})Unit->StartCombat();
+        if(Fatal)Main->CurrentHP=1.f;
+        Attacker->CurrentTarget=Main;
+        TestTrue(TEXT("Start melee basic attack"),Attacker->TryBasicAttack());
+        TestTrue(TEXT("Commit primary attack"),Attacker->CommitAttackHit(Attacker->ActiveActionId));
+        TestEqual(TEXT("Left receives 50% AD without critical"),A->CurrentHP,950.f);
+        TestEqual(TEXT("Right receives 50% AD without critical"),B->CurrentHP,950.f);
+        TestEqual(TEXT("Attacker not hit by own splash"),Attacker->CurrentHP,1000.f);
+        if(Fatal)TestFalse(TEXT("Splash survives primary target death"),Main->IsAlive());
+        FUnitDamageResult Duplicate;Duplicate.bApplied=true;
+        Attacker->GetEquippedSkills()[0]->OnBasicAttackLanded(Duplicate);
+        TestEqual(TEXT("Duplicate notification cannot repeat splash"),A->CurrentHP,950.f);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArrowRainOccupiedCenterTest,"ProjectA.Unit.BlackfeatherArrowRain.OccupiedCenterOnly",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FArrowRainOccupiedCenterTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;FFixture F;
+    auto* Archer=F.Spawn(EBattleTeam::Player,F.Board->GetTile(0,0),100.f,UBlackfeatherArrowRainSkill::StaticClass());
+    auto* Empty=F.Board->GetTile(3,2);auto Neighbors=F.Board->GetNeighbors(Empty);
+    if(!TestEqual(TEXT("Full ring for empty-center regression"),Neighbors.Num(),6))return false;
+    TArray<ABattleUnitBase*> Enemies;
+    for(int32 I:{0,2,4}){Neighbors[I]->TeamType=EBoardTileTeam::Enemy;Enemies.Add(F.Spawn(EBattleTeam::Enemy,Neighbors[I]));}
+    Archer->StartCombat();for(auto* Unit:Enemies)Unit->StartCombat();
+    auto* Skill=CastChecked<UBlackfeatherArrowRainSkill>(Archer->GetEquippedSkills()[0]);
+    auto* Center=Skill->FindImpactCenter();
+    if(!TestNotNull(TEXT("Select an occupied center"),Center))return false;
+    TestTrue(TEXT("Highest empty center is excluded"),Center!=Empty);
+    TestTrue(TEXT("Chosen center contains a living enemy"),Archer->IsEnemyTarget(Cast<ABattleUnitBase>(Center->OccupiedUnit)));
+    Enemies[0]->StopCombat();Enemies[0]->CurrentHP=0;
+    TestTrue(TEXT("Dead center occupant is excluded"),Skill->FindImpactCenter()!=Enemies[0]->CurrentTile);
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMageCastRetargetTest,"ProjectA.Unit.Mage.RetargetDuringCast",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FMageCastRetargetTest::RunTest(const FString& Parameters)
+{
+    using namespace BoardMovementTests;
+    for(bool Notify:{false,true})for(bool HasReplacement:{false,true})
+    {
+        FFixture F;auto* Origin=F.Board->GetTile(2,2);const int32 Q=Origin->HexQ,R=Origin->HexR;
+        auto* Front=F.Board->GetTileByHex(Q+1,R);
+        auto* Other=HasReplacement?F.Board->GetTileByHex(Q,R+1):F.Board->GetTile(5,4);
+        Origin->TeamType=EBoardTileTeam::Player;Front->TeamType=Other->TeamType=EBoardTileTeam::Enemy;
+        auto* Mage=F.Spawn(EBattleTeam::Player,Origin,10.f,UMageFireballSkill::StaticClass());
+        auto* First=F.Spawn(EBattleTeam::Enemy,Front);auto* Next=F.Spawn(EBattleTeam::Enemy,Other);
+        if(!Mage||!First||!Next)return false;
+        auto* Skill=CastChecked<UMageFireballSkill>(Mage->GetEquippedSkills()[0]);
+        Skill->Settings.CastSeconds=.5f;Skill->Settings.bUseAnimNotify=Notify;
+        Skill->Settings.CastRange=1;Skill->Settings.AreaRadius=0;Skill->Settings.ProjectileSpeed=1000000.f;
+        const TArray<ABattleUnitBase*> Roster={Mage,First,Next};
+        for(auto* Unit:Roster){Unit->SetCombatRoster(Roster);Unit->StartCombat();}
+        Mage->FinalStats.AbilityPower=100.f; // 화염구는 AP 전용 계산이므로 재탐색 검사에도 주문력을 명시한다.
+        Mage->CurrentTarget=First;Mage->GainMana(80.f);
+        if(!TestTrue(TEXT("Mage starts casting"),Mage->TryCastSkill()))return false;
+        const int32 CastId=Mage->ActiveActionId;Mage->Tick(.2f);
+        FUnitDamageRequest Fatal;Fatal.RawDamage=10000;Fatal.Type=EUnitDamageType::TrueDamage;
+        First->ReceiveDamage(Fatal);Mage->Tick(.1f);
+        TestEqual(TEXT("Target death keeps the same ongoing cast"),Mage->ActiveActionId,CastId);
+        TestEqual(TEXT("Retarget does not refund or spend extra mana during cast"),Mage->CurrentMana,0.f);
+        if(HasReplacement)TestTrue(TEXT("New in-range target selected during cast"),Mage->CurrentTarget==Next);
+        if(Notify)TestEqual(TEXT("Notify release retarget result"),Mage->CommitSkillEffect(CastId),HasReplacement);
+        else Mage->Tick(.21f);
+        if(HasReplacement)
+        {
+            Mage->Tick(.01f);
+            TestEqual(TEXT("Fireball lands on replacement target"),Next->CurrentHP,900.f);
+            TestFalse(TEXT("Old release notify cannot fire twice"),Mage->CommitSkillEffect(CastId));
+        }
+        else
+        {
+            TestEqual(TEXT("Out-of-range target is not hit"),Next->CurrentHP,1000.f);
+            TestEqual(TEXT("No replacement returns original cast mana"),Mage->CurrentMana,80.f);
+        }
     }
     return true;
 }

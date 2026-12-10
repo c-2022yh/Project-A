@@ -8,6 +8,7 @@
 #include "BenchManager.h"
 #include "ItemManager.h"
 #include "RosterManager.h"
+#include "ShopTransactionManager.h"
 #include "Engine/World.h"
 #include "../UI/UnitStatusWidget.h"
 #include "Components/WidgetComponent.h"
@@ -74,6 +75,19 @@ FGuid UMainMapShopPlacement::FindUnitId(const ABattleUnitBase* Actor) const
         for (const auto& Entry : Units)
             if (Entry.Value == Actor) return Entry.Key;
     return {};
+}
+bool UMainMapShopPlacement::RefreshEvolvedUnit(ABattleUnitBase* Actor)
+{
+    const FGuid Id = FindUnitId(Actor);
+    if (!Id.IsValid() || !Mode || !Mode->MainMapShop || !Mode->MainMapShop->Roster) return false;
+    auto* Roster = Mode->MainMapShop->Roster.Get();
+    auto* Entry = Roster->Units.FindByPredicate([Id](const FRosterUnit& Unit) { return Unit.Id == Id; });
+    TArray<FUnitSkillProgress> Progress;
+    if (!Entry || !Actor->CaptureSkillProgress(Progress)) return false;
+    Entry->UnitId = Actor->UnitID; Entry->Stars = Actor->StarLevel; Entry->BaseCost = Actor->Definition.Cost;
+    Entry->SkillProgress = MoveTemp(Progress);
+    Roster->NotifyChanged(); Actor->OnEquipmentChanged.Broadcast(Actor);
+    return true;
 }
 
 bool UMainMapShopPlacement::CanRequestCombatStart(const AAutoBattlePlayerController& Player) const

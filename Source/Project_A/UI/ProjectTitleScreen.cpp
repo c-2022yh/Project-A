@@ -1,6 +1,9 @@
 #include "ProjectTitleScreen.h"
 #include "BasicButton.h"
+#include "ProjectGameGuide.h"
 #include "ProjectUITheme.h"
+#include "../Audio/BattleMusicActor.h"
+#include "EngineUtils.h"
 #include "../UnitTypes.h"
 #include "Animation/SkeletalMeshActor.h"
 #include "Blueprint/WidgetTree.h"
@@ -9,19 +12,26 @@
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
+#include "Components/ScaleBox.h"
 #include "Components/SizeBox.h"
+#include "Engine/Texture2D.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Misc/App.h"
 
 #define LOCTEXT_NAMESPACE "ProjectTitleScreen"
 
 namespace
 {
-const FName TestBattleMap(TEXT("/Game/UITestMap/MainMap_Intergration1"));
+const FName MainBattleMap(TEXT("/Game/Main/MainMap_Intergration"));
+constexpr float MenuButtonHeight = 64.f;
+constexpr float MenuButtonGap = 12.f;
 
 void AddShowcaseUnit(UWorld& World, const UDataTable& Units, FName Id, FVector Location, float Yaw)
 {
@@ -41,6 +51,14 @@ void AddShowcaseUnit(UWorld& World, const UDataTable& Units, FName Id, FVector L
 }
 }
 
+UProjectTitleScreen::UProjectTitleScreen(const FObjectInitializer& ObjectInitializer)
+    : Super(ObjectInitializer)
+{
+    static ConstructorHelpers::FObjectFinder<UTexture2D> LogoAsset(
+        TEXT("/Game/Art/UI/Title/Logo_HeroAppearance_v1.Logo_HeroAppearance_v1"));
+    TitleLogo = LogoAsset.Object;
+}
+
 TSharedRef<SWidget> UProjectTitleScreen::RebuildWidget()
 {
     if (WidgetTree && !WidgetTree->RootWidget)
@@ -56,37 +74,75 @@ TSharedRef<SWidget> UProjectTitleScreen::RebuildWidget()
         TintSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
         TintSlot->SetOffsets(FMargin(0.f));
 
-        auto* Column = WidgetTree->ConstructWidget<UVerticalBox>();
-        auto* Heading = UProjectUITheme::Label(*WidgetTree, LOCTEXT("Heading", "PROJECT A"), 60, UProjectUITheme::Text, true);
-        Column->AddChildToVerticalBox(Heading);
-        auto* Rule = WidgetTree->ConstructWidget<UBorder>();
-        Rule->SetBrushColor(UProjectUITheme::Gold);
-        auto* Line = WidgetTree->ConstructWidget<USizeBox>();
-        Line->SetWidthOverride(87.f);
-        Line->SetHeightOverride(2.f);
-        Line->SetContent(Rule);
-        auto* LineSlot = Column->AddChildToVerticalBox(Line);
-        LineSlot->SetHorizontalAlignment(HAlign_Left);
-        LineSlot->SetPadding(FMargin(3.f, 12.f, 0.f, 34.f));
+        Theme = NewObject<UProjectUITheme>(this);
+        Theme->Initialize();
+        MenuColumn = WidgetTree->ConstructWidget<UVerticalBox>();
+        auto* Logo = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("TitleLogo"));
+        Logo->SetBrushFromTexture(TitleLogo, true);
+        auto* LogoScale = WidgetTree->ConstructWidget<UScaleBox>();
+        LogoScale->SetStretch(EStretch::ScaleToFit);
+        LogoScale->SetContent(Logo);
+        auto* LogoFrame = WidgetTree->ConstructWidget<USizeBox>();
+        LogoFrame->SetWidthOverride(450.f);
+        LogoFrame->SetHeightOverride(150.f);
+        LogoFrame->SetVisibility(ESlateVisibility::HitTestInvisible);
+        LogoFrame->SetContent(LogoScale);
+        UProjectUITheme::Pin(*Canvas, *LogoFrame, FVector2D(0.085, 0.56),
+            FVector2D(0.5, 1.f), FVector2D(130.f, -28.f));
 
-        auto* Start = CreateWidget<UBasicButton>(GetOwningPlayer(), UBasicButton::StaticClass());
-        Start->SetLabel(LOCTEXT("Start", "게임 시작"));
-        Start->Action = [this] { StartGame(); };
-        auto* StartSize = WidgetTree->ConstructWidget<USizeBox>();
-        StartSize->SetWidthOverride(260.f);
-        StartSize->SetHeightOverride(64.f);
-        StartSize->SetContent(Start);
-        auto* StartSlot = Column->AddChildToVerticalBox(StartSize);
-        StartSlot->SetHorizontalAlignment(HAlign_Left);
-
-        UProjectUITheme::Pin(*Canvas, *Column, FVector2D(0.085, 0.53), FVector2D(0, 0.5), FVector2D::ZeroVector);
+        const auto AddMenuButton = [this](const FText& Label, TFunction<void()> Action, float TopPadding)
+        {
+            auto* Button = CreateWidget<UBasicButton>(this);
+            Button->SetTheme(*Theme);
+            Button->SetLabel(Label);
+            Button->Action = MoveTemp(Action);
+            auto* Size = WidgetTree->ConstructWidget<USizeBox>();
+            Size->SetWidthOverride(260.f);
+            Size->SetHeightOverride(MenuButtonHeight);
+            Size->SetContent(Button);
+            auto* ButtonSlot = MenuColumn->AddChildToVerticalBox(Size);
+            ButtonSlot->SetHorizontalAlignment(HAlign_Left);
+            ButtonSlot->SetPadding(FMargin(0.f, TopPadding, 0.f, 0.f));
+        };
+        AddMenuButton(LOCTEXT("Start", "게임 시작"), [this] { StartGame(); }, 0.f);
+        AddMenuButton(LOCTEXT("Guide", "가이드"), [this] { OpenGuide(); }, MenuButtonGap);
+        AddMenuButton(LOCTEXT("Quit", "종료"), [this]
+        {
+            UKismetSystemLibrary::QuitGame(this, GetOwningPlayer(), EQuitPreference::Quit, false);
+        }, MenuButtonGap);
+        UProjectUITheme::Pin(*Canvas, *MenuColumn, FVector2D(0.085, 0.56), FVector2D::ZeroVector, FVector2D::ZeroVector);
     }
     return Super::RebuildWidget();
 }
 
 void UProjectTitleScreen::StartGame()
 {
-    UGameplayStatics::OpenLevel(this, TestBattleMap);
+    UGameplayStatics::OpenLevel(this, MainBattleMap);
+}
+
+void UProjectTitleScreen::OpenGuide()
+{
+    if (!Guide)
+    {
+        Guide = CreateWidget<UProjectGameGuide>(this);
+        if (!Guide) return;
+        Guide->Configure(*Theme, FSimpleDelegate::CreateUObject(this, &UProjectTitleScreen::CloseGuide));
+        auto* Canvas = CastChecked<UCanvasPanel>(WidgetTree->RootWidget);
+        auto* GuideSlot = Canvas->AddChildToCanvas(Guide);
+        GuideSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+        GuideSlot->SetOffsets(FMargin(0.f));
+        GuideSlot->SetZOrder(1);
+    }
+    MenuColumn->SetIsEnabled(false);
+    Guide->SetVisibility(ESlateVisibility::Visible);
+    Guide->SetUserFocus(GetOwningPlayer());
+}
+
+void UProjectTitleScreen::CloseGuide()
+{
+    Guide->SetVisibility(ESlateVisibility::Collapsed);
+    MenuColumn->SetIsEnabled(true);
+    SetUserFocus(GetOwningPlayer());
 }
 
 AProjectTitleGameMode::AProjectTitleGameMode()
@@ -97,6 +153,12 @@ AProjectTitleGameMode::AProjectTitleGameMode()
 void AProjectTitleGameMode::BeginPlay()
 {
     Super::BeginPlay();
+    // 타이틀에도 기존 음악 BP를 사용한다. 맵에 배치된 음악이 있으면 중복 생성하지 않는다.
+    bool bHasMusic = false;
+    for (TActorIterator<ABattleMusicActor> It(GetWorld()); It; ++It) { bHasMusic = true; break; }
+    if (!bHasMusic)
+        if (UClass* MusicClass = LoadClass<ABattleMusicActor>(nullptr, TEXT("/Game/BluePrints/Audio/BP_BattleMusic.BP_BattleMusic_C")))
+            GetWorld()->SpawnActor<ABattleMusicActor>(MusicClass);
     const auto* Units = LoadObject<UDataTable>(nullptr, TEXT("/Game/Data/DT_Units.DT_Units"));
     if (!Units) return;
     AddShowcaseUnit(*GetWorld(), *Units, TEXT("Knight"), FVector(0, 165, 0), 97.f);

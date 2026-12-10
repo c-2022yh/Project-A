@@ -30,5 +30,6 @@ public:
     virtual bool RequiresLivingCastTarget() const override { return false; }
     virtual FUnitSkillDefinition BuildSettings() const override;
     virtual ABattleUnitBase* SelectTarget_Implementation() const override;
+    ABoardTile* FindImpactCenter() const;
     virtual void Execute_Implementation(ABattleUnitBase* Target, int32 ActionId) override;
 };

@@ -32,12 +32,11 @@ ABattleUnitBase* UBlackfeatherArrowRainSkill::SelectTarget_Implementation() cons
     return nullptr;
 }
 
-void UBlackfeatherArrowRainSkill::Execute_Implementation(ABattleUnitBase* Target, int32 ActionId)
+ABoardTile* UBlackfeatherArrowRainSkill::FindImpactCenter() const
 {
-    if (!IsValid(OwnerUnit) || !IsValid(OwnerUnit->BoardManager)) return;
+    if (!IsValid(OwnerUnit) || !IsValid(OwnerUnit->BoardManager)) return nullptr;
     const ABoardManager* Board = OwnerUnit->BoardManager;
     ABoardTile* BestCenter = nullptr;
-    TArray<ABoardTile*> BestTiles;
     int32 BestCount = 0;
     int32 BestDistance = MAX_int32;
     bool bBestIncludesCurrent = false;
@@ -45,6 +44,9 @@ void UBlackfeatherArrowRainSkill::Execute_Implementation(ABattleUnitBase* Target
     for (ABoardTile* Center : Board->Tiles)
     {
         if (!IsValid(Center) || Center->OwningBoard != Board) continue;
+        // 중심은 반드시 살아 있는 적이 실제 점유 중인 타일이어야 한다.
+        const auto* CenterUnit=Cast<ABattleUnitBase>(Center->OccupiedUnit);
+        if(!OwnerUnit->IsEnemyTarget(CenterUnit)||CenterUnit->CurrentTile!=Center)continue;
         TArray<ABoardTile*> Tiles = Board->GetNeighbors(Center);
         Tiles.AddUnique(Center);
         int32 Count = 0;
@@ -62,13 +64,19 @@ void UBlackfeatherArrowRainSkill::Execute_Implementation(ABattleUnitBase* Target
         if (Count > BestCount || (Count == BestCount && bWinsTie))
         {
             BestCenter = Center;
-            BestTiles = MoveTemp(Tiles);
             BestCount = Count;
             BestDistance = Distance;
             bBestIncludesCurrent = bIncludesCurrent;
         }
     }
-
+    return BestCenter;
+}
+void UBlackfeatherArrowRainSkill::Execute_Implementation(ABattleUnitBase* Target, int32 ActionId)
+{
+    ABoardTile* BestCenter=FindImpactCenter();
+    if(!BestCenter)return;
+    TArray<ABoardTile*> BestTiles=OwnerUnit->BoardManager->GetNeighbors(BestCenter);
+    BestTiles.AddUnique(BestCenter);
     const float Delay = FMath::IsFinite(ImpactDelaySeconds) ? FMath::Max(0.01f, ImpactDelaySeconds) : 0.5f;
     if (BestCenter && OwnerUnit->QueueTileImpact(this, BestTiles, Delay, ActionId, {}, BestCenter))
     {

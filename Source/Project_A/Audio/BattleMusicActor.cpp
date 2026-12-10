@@ -29,6 +29,8 @@ void ABattleMusicActor::PlayMusic()
 {
     // 중지 페이드 도중 재시작해도 이전 종료 콜백이 반복 재생을 만들지 않게 한다.
     bMusicRequested=false;
+    // BP에서 컴포넌트의 Sound에 지정한 음악도 허용한다. 빈 Music 값으로 지우지 않는다.
+    if (!Music) Music = MusicAudio->Sound;
     MusicAudio->Stop();
     MusicAudio->SetSound(Music);
     if(!Music)return;

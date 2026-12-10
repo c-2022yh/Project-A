@@ -13,6 +13,25 @@
 #include "../BattleUnitBase.h"
 #include "../BoardTile.h"
 #include "../AutoBattlePlayerController.h"
+#include "../AutoBattleGameMode.h"
+#include "../Skills/SpellbladeSkills.h"
+#include "../Skills/MeleeSplashPassiveSkill.h"
+#include "../Skills/PriestHealingLightSkill.h"
+#include "../Skills/ElementalistSkill.h"
+#include "../Skills/HeroGrowthPassiveSkill.h"
+#include "../Skills/HeroEvolutionComponent.h"
+#include "../UI/HeroEvolutionChoiceWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "../UI/BasicButton.h"
+#include "../UI/ProjectGameGuide.h"
+#include "../UI/ProjectUITheme.h"
+#include "Components/PanelWidget.h"
+#include "Components/TextBlock.h"
+#include "Components/RichTextBlock.h"
+#include "EngineUtils.h"
+#include "HAL/FileManager.h"
+#include "../UI/SkillTooltipFormatter.h"
+#include "../UI/BattleHUDDraw.h"
 #include "../Shop/ShopTransactionManager.h"
 #include "../Shop/ShopManager.h"
 #include "../Shop/RosterManager.h"
@@ -103,7 +122,7 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
     auto* PC=F.World->SpawnActor<AAutoBattlePlayerController>();auto* Player=NewObject<ULocalPlayer>(GEngine);PC->SetPlayer(Player);
     auto* HUD=CreateWidget<UBattleHUDWidget>(PC);if(!TestNotNull(TEXT("Native widget without BP class"),HUD))return false;
     HUD->Style=NewObject<UBattleHUDStyle>(HUD);const auto Widget=HUD->TakeWidget();HUD->Layout();
-    TestEqual(TEXT("Seven native interactive regions built"),HUD->Panels.Num(),7);
+    TestEqual(TEXT("Independent combat button region built"),HUD->Panels.Num(),8);
     for(const FVector2D Size:{FVector2D(1920,1080),FVector2D(1280,760),FVector2D(2560,1080)})
     {
         HUD->RootSize=Size;HUD->Layout();const auto& Rect=HUD->RegionRects[3];
@@ -111,6 +130,7 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Shop fills actual viewport to right edge"),FMath::IsNearlyEqual(HUD->DesignOrigin.X+Rect.Right*HUD->DesignScale,Size.X,.1));
         TestTrue(TEXT("Shop bottom has no letterbox gap"),FMath::IsNearlyEqual(HUD->DesignOrigin.Y+Rect.Bottom*HUD->DesignScale,Size.Y,.1));
         TestTrue(TEXT("Inventory ends above shop"),HUD->RegionRects[0].Bottom<Rect.Top);
+        TestTrue(TEXT("Combat button is separate from inventory"),HUD->RegionRects[7].Left>=HUD->RegionRects[0].Right);
     }
     HUD->RootSize=FVector2D(1920,1080);HUD->Layout();
     FBattleHUDHit Buy;Buy.Action=EBattleHUDAction::Buy;Buy.Index=0;Buy.Revision=Shop->GetShopRevision();HUD->Execute(Buy);
@@ -168,6 +188,7 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
         auto* Target=FWidgetRenderer::CreateTargetFor(Size,TF_Bilinear,false);
         auto Window=SNew(SVirtualWindow).Size(Size);Window->SetContent(Widget);FHittestGrid Grid;
         FBattleDamageEntry Example;Example.Label=FText::FromString(TEXT("기사"));Example.Physical=400;Example.Magical=100;Example.TrueDamage=50;HUD->DamageRows={Example};
+        for(int32 I=1;I<6;++I){auto Row=Example;Row.EntryId=I;Row.Physical=400-I*40;HUD->DamageRows.Add(Row);}
         const auto Draw=[&](const TCHAR* Filename)
         {
             HUD->Layout();HUD->RegionVisible[1]=true;HUD->Panels[1]->SetVisibility(ESlateVisibility::Visible);
@@ -177,11 +198,18 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
             const FString Path=FPaths::ProjectSavedDir()/TEXT("NativeBattleUI")/Filename;
             TestTrue(TEXT("Native HUD rendered to review image"),FFileHelper::SaveArrayToFile(PNG,*Path));
             if(Pixels.Num()==1920*1080)TestTrue(TEXT("Panel preserves dark tint in actual renderer"),Pixels[710*1920+32].R<150);
-            const int32 TitleTop=FMath::RoundToInt(HUD->RegionRects[0].Top)+103;
+            const int32 TitleTop=FMath::RoundToInt(HUD->RegionRects[0].Top)+14;
             int32 WhitePixels=0;for(int32 Y=TitleTop;Y<TitleTop+32;++Y)for(int32 X=37;X<110;++X)if(Pixels.IsValidIndex(Y*1920+X)&&Pixels[Y*1920+X].R>190&&Pixels[Y*1920+X].G>190)++WhitePixels;
             TestTrue(TEXT("Localized title actually renders visible glyphs"),WhitePixels>20);
         };
         Draw(TEXT("NativePanels.png"));
+        TestEqual(TEXT("Six damage entries visible without scrolling"),HUD->Hits.FilterByPredicate([](const auto& Hit){return Hit.Action==EBattleHUDAction::Damage;}).Num(),6);
+        for(const auto& Hit:HUD->Hits)if(Hit.Action==EBattleHUDAction::Damage)
+            TestFalse(TEXT("Damage details show no true-damage category"),Hit.Detail.Contains(TEXT("고정")));
+        if(const auto* First=HUD->Hits.FindByPredicate([](const auto& Hit){return Hit.Key==TEXT("Damage.0");}))
+            TestTrue(TEXT("Displayed damage sum excludes hidden true damage"),First->Detail.Contains(TEXT("총 피해량  500")));
+        for(const auto& Hit:HUD->Hits)if(Hit.Action==EBattleHUDAction::Damage)
+            TestTrue(TEXT("Visible damage row fits within meter"),Hit.Rect.Bottom<=HUD->RegionRects[1].Bottom-HUD->RegionRects[1].Top);
         HUD->SetAudioSettingsOpen(true);Draw(TEXT("NativeAudioSettings.png"));
         TestTrue(TEXT("Audio settings use the unified HUD"),HUD->RegionVisible[6]);
         HUD->SetAudioSettingsOpen(false);
@@ -201,6 +229,9 @@ bool FNativeBattleHUDInteractionTest::RunTest(const FString& Parameters)
             TestEqual(TEXT("Repaint between press and release cannot buy replacement offer"),Manager->Roster->GetUnits().Num(),CountBefore);
         }
         HUD->TooltipTitle=TEXT("방패 들기");HUD->TooltipDetail=BattleUIData::SkillText(Unit,Unit->GetEquippedSkills()[0]);HUD->MouseDesign=FVector2D(1100,450);Draw(TEXT("NativeSkillTooltip.png"));
+        HUD->TooltipTitle=TEXT("색상 툴팁");
+        HUD->TooltipDetail=TEXT("물리 피해 <physical>150 (공격력 180%)</>\n마법 피해 <magic>250 (주문력 200%)</>\n회복 <heal>120</> · 보호막 <shield>300</>\n기절 <highlight>1.5초</>");
+        Draw(TEXT("NativeColoredTooltip.png"));
         HUD->TooltipTitle.Reset();PC->bIsUnitDragging=true;Draw(TEXT("NativeSaleBlocked.png"));PC->bIsUnitDragging=false;
         Mode->Match.Phase=EShopPhase::RewardSelection;Mode->Match.bRoundCleared=true;
         if(TestTrue(TEXT("Open real reward selection"),Manager->OpenRewards()))
@@ -255,9 +286,11 @@ bool FBattleMusicLifecycleTest::RunTest(const FString& Parameters)
     F.World->SetGameMode(URL);F.World->InitializeActorsForPlay(URL);
     auto* Music=F.World->SpawnActor<ABattleMusicActor>();
     if(!TestNotNull(TEXT("Music actor"),Music))return false;
-    Music->Music=NewObject<USoundWave>(Music);Music->FadeInSeconds=0;Music->FadeOutSeconds=0;
+    auto* Track = NewObject<USoundWave>(Music);
+    Music->MusicAudio->SetSound(Track);Music->FadeInSeconds=0;Music->FadeOutSeconds=0;
     Music->DispatchBeginPlay();
     TestTrue(TEXT("Auto play starts requested music"),Music->IsMusicRequested());
+    TestTrue(TEXT("Component-assigned track is not erased by an empty Music property"), Music->MusicAudio->Sound == Track && Music->Music == Track);
     TestTrue(TEXT("Background track is non-spatial"),!Music->MusicAudio->bAllowSpatialization&&!Music->MusicAudio->AttenuationOverrides.bAttenuate);
     Music->MusicAudio->OnAudioFinished.Broadcast();
     TestTrue(TEXT("Natural finish keeps loop requested"),Music->IsMusicRequested());
@@ -290,6 +323,317 @@ bool FLiveUnitInfoStatsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Expired buff restores current displayed speed"),Unit->FinalStats.AttackSpeed,Base.AttackSpeed);
     TestEqual(TEXT("Equipment bonus remains after buff expiry"),Unit->FinalStats.Armor,Base.Armor+30);
     Unit->StopCombat();
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUnitInfoHoverLayoutTest,"ProjectA.UI.UnitHoverInfoAndEffectStack",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FUnitInfoHoverLayoutTest::RunTest(const FString& Parameters)
+{
+    using namespace NativeBattleUITests;FFixture F;
+    FURL URL;URL.AddOption(TEXT("game=/Script/Project_A.AutoBattleGameMode"));F.World->SetGameMode(URL);F.World->InitializeActorsForPlay(URL);
+    auto* Mode=F.World->GetAuthGameMode<AAutoBattleGameMode>();Mode->bEncounterReady=true;
+    auto* PC=F.World->SpawnActor<AAutoBattlePlayerController>();PC->SetPlayer(NewObject<ULocalPlayer>(GEngine));
+    FUnitDefinition Definition;Definition.DisplayName=FText::FromString(TEXT("룬 검사"));
+    Definition.BaseStats.MaxHealth=900;Definition.BaseStats.AttackDamage=70;Definition.BaseStats.AbilityPower=100;
+    Definition.BaseStats.Armor=35;Definition.BaseStats.MagicResistance=30;Definition.BaseStats.AttackSpeed=.9f;Definition.BaseStats.MaxMana=60;
+    Definition.SkillClasses={USpellbladeCrossSlashSkill::StaticClass(),USpellbladeDualWieldSkill::StaticClass()};
+    F.Table->AddRow(TEXT("Spellblade"),Definition);
+    auto* Unit=F.World->SpawnActor<ABattleUnitBase>();FDataTableRowHandle Handle;Handle.DataTable=F.Table;Handle.RowName=TEXT("Spellblade");FString Error;
+    if(!TestTrue(TEXT("Initialize Spellblade UI fixture"),Unit->InitializeUnit(Handle,EBattleTeam::Player,1,Error)))return false;
+    auto* Tile=F.World->SpawnActor<ABoardTile>();Tile->TeamType=EBoardTileTeam::Player;Unit->PlaceOnTile(Tile);Mode->BattleUnits.Add(Unit);
+    auto* Manager=F.World->SpawnActor<AShopTransactionManager>();Manager->Shop=F.World->SpawnActor<AShopManager>();Manager->Roster=F.World->SpawnActor<ARosterManager>();Manager->Items=F.World->SpawnActor<AItemManager>();
+    auto* Placement=NewObject<UTestPlacement>(Manager->Roster);Manager->Roster->Placement.SetObject(Placement);Manager->Roster->Placement.SetInterface(Placement);
+    auto* Items=NewObject<UDataTable>(F.World);Items->RowStruct=FItemDefinition::StaticStruct();Manager->Items->ItemDefinitions=Items;
+    FItemDefinition Item;Item.Label=FText::FromString(TEXT("가죽 장화"));Item.Description=FText::FromString(TEXT("치명타 확률 +20%\n공격 시 추가 효과를 부여합니다."));Items->AddRow(TEXT("Boots"),Item);
+    Unit->EquipmentQuery.BindLambda([](){return TArray<FName>{TEXT("Boots"),TEXT("Boots"),TEXT("Boots")};});
+    auto* HUD=CreateWidget<UBattleHUDWidget>(PC);HUD->Style=NewObject<UBattleHUDStyle>(HUD);const auto Widget=HUD->TakeWidget();HUD->Layout();
+    HUD->SetUnitHoverCandidate(Unit,.1f);TestFalse(TEXT("Hover delay suppresses brief pass"),IsValid(PC->InspectedUnit.Get()));
+    HUD->SetUnitHoverCandidate(Unit,.11f);TestTrue(TEXT("Hover displays unit without click"),PC->InspectedUnit==Unit);
+    HUD->Layout();
+    TestEqual(TEXT("Both skills and all three item descriptions shown"),HUD->UnitDetailCards.Num(),5);
+    TestEqual(TEXT("Dual wield has a real name"),BattleUIData::SkillName(Unit->GetEquippedSkills()[1]),FString(TEXT("쌍검술")));
+    TestTrue(TEXT("Dual wield displays magical second hit"),BattleUIData::SkillText(Unit,Unit->GetEquippedSkills()[1]).Contains(TEXT("두 번째 마법 피해")));
+    TestFalse(TEXT("Instant slash damage has no fabricated duration"),BattleUIData::SkillText(Unit,Unit->GetEquippedSkills()[0]).Contains(TEXT("지속시간")));
+    TestTrue(TEXT("Compact main info width"),HUD->InfoMainRect.Right-HUD->InfoMainRect.Left<=400.f);
+    for(const FVector2D Size:{FVector2D(1920,1080),FVector2D(1280,720),FVector2D(2560,1080)})
+    {
+        HUD->RootSize=Size;HUD->Layout();
+        for(const auto& Card:HUD->UnitDetailCards)
+        {
+            TestTrue(TEXT("Description stays above shop"),Card.Rect.Bottom+HUD->RegionRects[2].Top<=HUD->RegionRects[3].Top);
+            TestTrue(TEXT("Description stays inside screen"),Card.Rect.Top+HUD->RegionRects[2].Top>=0&&Card.Rect.Right+HUD->RegionRects[2].Left<=HUD->Style->ReferenceSize.X);
+        }
+    }
+    HUD->RootSize=FVector2D(1920,1080);HUD->Layout();
+    if(!GUsingNullRHI)
+    {
+        Widget->SetCanTick(false);auto* Renderer=new FWidgetRenderer(false);const FVector2D Size(1920,1080);
+        auto* Target=FWidgetRenderer::CreateTargetFor(Size,TF_Bilinear,false);auto Window=SNew(SVirtualWindow).Size(Size);Window->SetContent(Widget);FHittestGrid Grid;
+        Renderer->DrawWindow(Target,Grid,Window,1.f,Size,0.f);
+        TArray<FColor> Pixels;FReadSurfaceDataFlags Flags;Flags.SetLinearToGamma(false);Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels,Flags);
+        TArray64<uint8> PNG;FImageUtils::PNGCompressImageArray(1920,1080,Pixels,PNG);
+        TestTrue(TEXT("Saved stacked hover UI preview"),FFileHelper::SaveArrayToFile(PNG,*(FPaths::ProjectSavedDir()/TEXT("NativeBattleUI/HoverInfoThreeItems.png"))));
+        BeginCleanup(Renderer);
+    }
+    HUD->Style->bAutoShrinkDescriptionFonts=false;
+    HUD->Style->SkillDescriptionFonts.Title=28;HUD->Style->SkillDescriptionFonts.Body=12;
+    HUD->Style->ItemDescriptionFonts.Title=14;HUD->Style->ItemDescriptionFonts.Body=9;
+    HUD->Style->UnitInfoFonts.StatLabel=11;HUD->Style->UnitInfoFonts.StatValue=13;
+    HUD->Layout();
+    for(const auto& Card:HUD->UnitDetailCards)
+    {
+        TestEqual(TEXT("Independent editor title size applies"),Card.TitleFontSize,Card.bSkill?28.f:14.f);
+        TestEqual(TEXT("Independent editor body size applies without forced minimum"),Card.BodyFontSize,Card.bSkill?12.f:9.f);
+        TestTrue(TEXT("Configured text still fits its panel"),Card.Rect.Bottom+HUD->RegionRects[2].Top<HUD->RegionRects[3].Top);
+    }
+    HUD->Style->SkillDescriptionIconSize=64;HUD->Style->UnitInfoSkillIconSize=72;HUD->Layout();
+    for(const auto& Card:HUD->UnitDetailCards)
+    {
+        TestEqual(TEXT("Skill description icon setting leaves item icons unchanged"),Card.IconSize,Card.bSkill?64.f:32.f);
+        TestTrue(TEXT("Description divider stays below enlarged icon"),Card.HeaderHeight>=Card.Padding.Top+Card.IconSize);
+    }
+    // 여백 자체의 높이 증가는 생략 처리가 필요 없는 너비에서 검증한다.
+    HUD->Style->UnitDetailWidth=500;HUD->Layout();
+    TArray<float> Heights;
+    for(const auto& Card:HUD->UnitDetailCards)Heights.Add(Card.Rect.Bottom-Card.Rect.Top);
+    HUD->Style->DescriptionPadding.Bottom+=8.f;
+    HUD->Style->DescriptionCardSpacing=18.f;
+    HUD->Layout();
+    for(int32 I=0;I<HUD->UnitDetailCards.Num();++I)
+    {
+        const auto& Card=HUD->UnitDetailCards[I];
+        TestTrue(TEXT("Bottom padding expands description card"),FMath::IsNearlyEqual(Card.Rect.Bottom-Card.Rect.Top,Heights[I]+8.f));
+        if(I>0)TestTrue(TEXT("Configured description spacing applies"),FMath::IsNearlyEqual(Card.Rect.Top-HUD->UnitDetailCards[I-1].Rect.Bottom,18.f));
+    }
+    HUD->Style->DescriptionPadding.Bottom-=8.f;HUD->Style->DescriptionCardSpacing=10.f;
+    HUD->Style->bAutoShrinkDescriptionFonts=true;HUD->Style->MinimumDescriptionFontSize=8;
+    HUD->Style->SkillDescriptionFonts.Body=24;HUD->Style->ItemDescriptionFonts.Body=20;
+    HUD->Layout();
+    for(const auto& Card:HUD->UnitDetailCards)
+        TestTrue(TEXT("Automatic shrink respects configured lower bound"),Card.BodyFontSize>=8&&Card.BodyFontSize<=(Card.bSkill?24:20));
+    HUD->SetUnitHoverCandidate(nullptr,0.f);TestFalse(TEXT("Leaving unit closes info immediately"),IsValid(PC->InspectedUnit.Get()));
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSkillTooltipTemplateTest,"ProjectA.UI.SkillDescriptionFormats",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FSkillTooltipTemplateTest::RunTest(const FString& Parameters)
+{
+    using namespace NativeBattleUITests;FFixture F;
+    auto* Unit=F.Unit(TEXT("TooltipUnit"),EBattleTeam::Player,0);
+    if(!TestNotNull(TEXT("Tooltip owner"),Unit))return false;
+    Unit->FinalStats.AttackDamage=100;Unit->FinalStats.AbilityPower=200;Unit->StarLevel=2;
+    auto* Splash=NewObject<UMeleeSplashPassiveSkill>(Unit);Splash->OwnerUnit=Unit;Splash->Settings=Splash->BuildSettings();
+    const auto Format=[&](const UUnitSkillBase* Skill,const TCHAR* Text){return SkillTooltipFormatter::Format(Unit,Skill,Text);};
+    TestEqual(TEXT("Damage and percent aliases use actual settings"),Format(Splash,TEXT("{DAMAGE:0} / {AD_RATIO}% / {SplashAttackDamageRatio:percent}")),FString(TEXT("50 / 50% / 50%")));
+    TestEqual(TEXT("Decimals and common values"),Format(Splash,TEXT("{SplashAttackDamageRatio:3};{ad};{AP};{STAR}")),FString(TEXT("0.500;100;200;2")));
+    TestEqual(TEXT("Unknown tokens and escaped braces remain readable"),Format(Splash,TEXT("{{AD}} {UNKNOWN} {AD:9}")),FString(TEXT("{AD} {UNKNOWN} {AD:9}")));
+    Splash->Description=FText::FromString(TEXT("{NAME}: {DAMAGE:0} (공격력 {AD_RATIO}%)"));
+    Splash->bAppendAutomaticTooltipStats=false;Splash->bShowTooltipHeader=false;
+    TestEqual(TEXT("Authored description can fully replace automatic prose"),BattleUIData::SkillText(Unit,Splash),FString(TEXT("휩쓸기: 50 (공격력 50%)")));
+    Splash->bShowTooltipHeader=true;
+    TestTrue(TEXT("Header independently configurable"),BattleUIData::SkillText(Unit,Splash).StartsWith(TEXT("패시브\n")));
+    Splash->bAppendAutomaticTooltipStats=true;
+    TestTrue(TEXT("Legacy automatic values remain available"),BattleUIData::SkillText(Unit,Splash).Contains(TEXT("양옆 각각 물리 피해")));
+    Splash->SplashAttackDamageRatio=.75f;
+    TestEqual(TEXT("Editing coefficient updates tooltip without editing prose"),Format(Splash,TEXT("{DAMAGE} ({AD_RATIO}%)")),FString(TEXT("75 (75%)")));
+    auto* Generic=NewObject<UArcherRapidFireSkill>(Unit);Generic->OwnerUnit=Unit;Generic->Settings.Effects.Reset();
+    FUnitSkillEffect Damage;Damage.Kind=EUnitEffectKind::Damage;Damage.BaseValue=50;Damage.TwoStarBaseValue=70;
+    Damage.AttackDamageRatio=1.5f;Damage.AbilityPowerRatio=.5f;Generic->Settings.Effects.Add(Damage);Generic->Settings.CastSeconds=.25f;
+    FUnitSkillEffect Buff;Buff.Kind=EUnitEffectKind::Modifier;Buff.Duration=4;Buff.bOverrideModifierAtTwoStars=true;
+    Buff.Modifier.ArmorReduction=.1f;Buff.TwoStarModifier.ArmorReduction=.5f;Buff.TwoStarModifier.DamageReduction=.4f;Generic->Settings.Effects.Add(Buff);
+    TestEqual(TEXT("Generic effect uses actual two-star base and live AD AP"),Format(Generic,TEXT("{DAMAGE};{BASE};{AD_RATIO};{AP_RATIO};{EFFECT0.VALUE}")),FString(TEXT("320;70;150;50;320")));
+    TestEqual(TEXT("Modifier duration and star override exclude damage placeholder duration"),Format(Generic,TEXT("{DURATION};{ARMOR_REDUCTION:0};{EFFECT1.DAMAGE_REDUCTION:0}")),FString(TEXT("4;50;40")));
+    TestEqual(TEXT("Nested numeric settings fields"),Format(Generic,TEXT("{Settings.CastSeconds:2}")),FString(TEXT("0.25")));
+    Generic->Settings.Effects[0].TwoStarBaseValue=-1;
+    TestEqual(TEXT("Inherited star base scaling matches combat calculation"),Format(Generic,TEXT("{EFFECT0.BASE:0};{DAMAGE:0}")),FString(TEXT("90;340")));
+    auto* Dual=NewObject<USpellbladeDualWieldSkill>(Unit);Dual->OwnerUnit=Unit;Dual->Settings=Dual->BuildSettings();
+    TestEqual(TEXT("Split attacks expose both damage types and actual coefficients"),Format(Dual,TEXT("{PHYSICAL_DAMAGE};{MAGIC_DAMAGE};{DAMAGE};{AD_RATIO};{AP_RATIO}")),FString(TEXT("50;70;120;50;35")));
+    auto* Heal=NewObject<UPriestHealingLightSkill>(Unit);Heal->OwnerUnit=Unit;Heal->Settings=Heal->BuildSettings();
+    TestEqual(TEXT("At-100-AP fields correctly convert to damage coefficients"),Format(Heal,TEXT("{HEAL:0};{AP_RATIO};{OneStarHealingAt100AP:0}")),FString(TEXT("1080;540;300")));
+    auto* Element=NewObject<UElementalistSkill>(Unit);Element->OwnerUnit=Unit;Element->Settings=Element->BuildSettings();
+    TestEqual(TEXT("Both elemental forms can be described at once"),Format(Element,TEXT("{FROST_DAMAGE};{FIRE_DAMAGE};{FROST_AP_RATIO};{FIRE_AP_RATIO}")),FString(TEXT("600;900;300;450")));
+    TestTrue(TEXT("Tooltip does not switch elemental form"),Element->GetForm()==EElementalForm::Frost);
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSkillTooltipColorTest,"ProjectA.UI.SkillTooltipColors",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FSkillTooltipColorTest::RunTest(const FString& Parameters)
+{
+    using namespace BattleHUDRichText;
+    const auto Runs=Parse(TEXT("피해 <physical>150 <highlight>2초</> 180%</> 끝"));
+    if(!TestEqual(TEXT("Nested colors split into visible runs"),Runs.Num(),5))return false;
+    TestTrue(TEXT("Damage uses physical tone"),Runs[1].Tone==ETone::Physical);
+    TestTrue(TEXT("Nested highlight uses its own tone"),Runs[2].Tone==ETone::Highlight);
+    TestTrue(TEXT("Closing nested tone restores parent"),Runs[3].Tone==ETone::Physical);
+    TestTrue(TEXT("Closing tag restores normal text"),Runs[4].Tone==ETone::Normal);
+    const FString Unknown=TEXT("<unknown>123</> <magic>unclosed");
+    FLine UnknownLine;UnknownLine.Runs=Parse(Unknown);
+    TestEqual(TEXT("Unknown or unclosed markup remains readable"),UnknownLine.PlainText(),Unknown);
+    auto* Style=NewObject<UBattleHUDStyle>();
+    Style->TooltipPhysicalColor=FLinearColor(.1f,.2f,.3f,1.f);
+    TestTrue(TEXT("Custom DA color applies to physical text"),Color(ETone::Physical,*Style).Equals(Style->TooltipPhysicalColor));
+    TestTrue(TEXT("Untagged text stays white"),Color(ETone::Normal,*Style).Equals(FLinearColor::White));
+    const auto Font=BattleHUDDraw::Font(*Style,15);
+    const auto Plain=BattleHUDDraw::Wrap(TEXT("피해량 150과 마법 피해량 200\n지속시간 3초"),100,Font);
+    const auto Rich=BattleHUDRichText::Wrap(TEXT("피해량 <physical>150</>과 마법 피해량 <magic>200</>\n지속시간 <highlight>3초</>"),100,Font);
+    if(TestEqual(TEXT("Color tags do not consume wrapping width"),Rich.Num(),Plain.Num()))
+        for(int32 I=0;I<Plain.Num();++I)TestEqual(TEXT("Visible line breaks match untagged text"),Rich[I].PlainText(),Plain[I]);
+    for(const auto& Line:Rich)for(const auto& Run:Line.Runs)
+        TestFalse(TEXT("Recognized tags are never rendered as glyphs"),Run.Text.Contains(TEXT("<")));
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHeroEvolutionChoiceLayoutTest, "ProjectA.UI.HeroEvolutionChoice",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FHeroEvolutionChoiceLayoutTest::RunTest(const FString& Parameters)
+{
+    NativeBattleUITests::FFixture F;
+    FURL URL;URL.AddOption(TEXT("game=/Script/Engine.GameModeBase"));F.World->SetGameMode(URL);F.World->InitializeActorsForPlay(URL);
+    auto* Hero=F.World->SpawnActor<ABattleUnitBase>();
+    FUnitDefinition Source;Source.SkillClasses={UHeroFinalGrowthPassiveSkill::StaticClass()};F.Table->AddRow(TEXT("HeroChoice"),Source);
+    const auto* Units=LoadObject<UDataTable>(nullptr,TEXT("/Game/Data/DT_Units.DT_Units"));
+    if (!TestNotNull(TEXT("Existing unit table"),Units)) return false;
+    for (const FName Name:{FName(TEXT("BlackKnight")),FName(TEXT("SpellBlade"))})
+    {
+        const auto* Row=Units->FindRow<FUnitDefinition>(Name,TEXT("Choice render"),false);
+        if (!TestNotNull(TEXT("Final evolution row exists"),Row)) return false;
+        F.Table->AddRow(Name,*Row);
+    }
+    FDataTableRowHandle Row;Row.DataTable=F.Table;Row.RowName=TEXT("HeroChoice");FString Error;
+    if (!TestTrue(TEXT("Initialize selection source"),Hero->InitializeUnit(Row,EBattleTeam::Player,2,Error))) return false;
+    Hero->bIsPartyHero=true;
+    auto* Growth=CastChecked<UHeroFinalGrowthPassiveSkill>(Hero->GetEquippedSkills()[0]);
+    Growth->NextUnitRow=TEXT("BlackKnight");Growth->AlternateUnitRow=TEXT("SpellBlade");Growth->RequiredParticipations=1;Growth->TotalParticipations=1;
+    auto* PC=F.World->SpawnActor<AAutoBattlePlayerController>();PC->SetPlayer(NewObject<ULocalPlayer>(GEngine));
+    auto* Choice=CreateWidget<UHeroEvolutionChoiceWidget>(PC);Choice->Configure(*Hero->HeroEvolution);
+    const auto Widget=Choice->TakeWidget();TArray<UWidget*> Children;Choice->WidgetTree->GetAllWidgets(Children);
+    const auto Buttons = Children.FilterByPredicate([](UWidget* W){return W->IsA<UBasicButton>();});
+    TestEqual(TEXT("Two candidates and a separate confirmation"), Buttons.Num(), 3);
+    int32 Requests = 0, RequestedIndex = INDEX_NONE;
+    Choice->Choose = [&](int32 Index) { ++Requests; RequestedIndex = Index; return true; };
+    UBasicButton* Candidate = nullptr;
+    UBasicButton* Confirm = nullptr;
+    for (auto* Child : Buttons)
+    {
+        auto* Button = CastChecked<UBasicButton>(Child);
+        TestFalse(TEXT("Hover cannot change profession information"), bool(Button->HoverAction));
+        const auto* Root = Cast<UPanelWidget>(Button->WidgetTree->RootWidget);
+        if (Root && Root->GetChildrenCount() && Root->GetChildAt(0)->IsA<UTextBlock>()) Confirm = Button;
+        else Candidate = Button;
+    }
+    if (!TestNotNull(TEXT("Click candidate"), Candidate) || !TestNotNull(TEXT("Confirmation"), Confirm)) return false;
+    TestTrue(TEXT("Default choice can be confirmed immediately"), Confirm->GetIsEnabled());
+    const auto* ConfirmLabel = CastChecked<UTextBlock>(CastChecked<UPanelWidget>(Confirm->WidgetTree->RootWidget)->GetChildAt(0));
+    TestTrue(TEXT("Black knight is selected initially"), ConfirmLabel->GetText().ToString().Contains(TEXT("흑기사")));
+    Candidate->Action();
+    TestEqual(TEXT("Card click only selects"), Requests, 0);
+    TestTrue(TEXT("Selection enables confirmation"), Confirm->GetIsEnabled());
+    TestTrue(TEXT("Click switches to rune swordsman"), ConfirmLabel->GetText().ToString().Contains(TEXT("룬 검사")));
+    Confirm->Action();
+    TestEqual(TEXT("Confirmation commits once"), Requests, 1);
+    TestEqual(TEXT("Selected final form is submitted"), RequestedIndex, 1);
+    Confirm->Action();
+    TestEqual(TEXT("Repeated confirmation is ignored"), Requests, 1);
+    if (!GUsingNullRHI)
+    {
+        const FVector2D Size(1920,1080);auto* Renderer=new FWidgetRenderer(false);
+        auto* Target=FWidgetRenderer::CreateTargetFor(Size,TF_Bilinear,false);
+        auto Window=SNew(SVirtualWindow).Size(Size);Window->SetContent(Widget);FHittestGrid Grid;
+        Renderer->DrawWindow(Target,Grid,Window,1.f,Size,0.f);
+        TArray<FColor> Pixels;FReadSurfaceDataFlags Flags;Flags.SetLinearToGamma(false);Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels,Flags);
+        TArray64<uint8> PNG;FImageUtils::PNGCompressImageArray(1920,1080,Pixels,PNG);
+        const FString Folder=FString(FPlatformProcess::UserTempDir());IFileManager::Get().MakeDirectory(*Folder,true);
+        TestTrue(TEXT("Evolution selection rendered"),FFileHelper::SaveArrayToFile(PNG,*(Folder/TEXT("HeroEvolutionChoice.png"))));
+        BeginCleanup(Renderer);
+    }
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTitleGuideInteractionTest, "ProjectA.UI.TitleGuide",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTitleGuideInteractionTest::RunTest(const FString& Parameters)
+{
+    NativeBattleUITests::FFixture F;
+    FURL URL;
+    URL.AddOption(TEXT("game=/Script/Engine.GameModeBase"));
+    F.World->SetGameMode(URL);
+    F.World->InitializeActorsForPlay(URL);
+    auto* PC = F.World->SpawnActor<AAutoBattlePlayerController>();
+    PC->SetPlayer(NewObject<ULocalPlayer>(GEngine));
+    auto* Theme = NewObject<UProjectUITheme>(PC);
+    Theme->Initialize();
+    auto* Guide = CreateWidget<UProjectGameGuide>(PC);
+    Guide->Configure(*Theme, FSimpleDelegate());
+    const auto Widget = Guide->TakeWidget();
+    TArray<UWidget*> Children;
+    Guide->WidgetTree->GetAllWidgets(Children);
+    TFunction<FString(UWidget*)> TextOf = [&TextOf](UWidget* Child) -> FString
+    {
+        if (const auto* Text = Cast<UTextBlock>(Child)) return Text->GetText().ToString();
+        if (const auto* Text = Cast<URichTextBlock>(Child)) return Text->GetText().ToString();
+        if (const auto* User = Cast<UUserWidget>(Child))
+            return User->WidgetTree ? TextOf(User->WidgetTree->RootWidget) : FString();
+        FString Result;
+        if (const auto* Panel = Cast<UPanelWidget>(Child))
+            for (auto* Content : Panel->GetAllChildren()) Result += TextOf(Content) + TEXT("\n");
+        return Result;
+    };
+    const auto HasText = [&](const TCHAR* Text) { return TextOf(Guide).Contains(Text); };
+    TestTrue(TEXT("Concept is visible"), HasText(TEXT("당신은 용사가 되어")));
+    TestTrue(TEXT("Item retrieval is explained"), HasText(TEXT("장착한 아이템이 회수")));
+    TestTrue(TEXT("Party list replaces codex"), HasText(TEXT("파티원 목록")));
+    TestFalse(TEXT("Round guide removed"), HasText(TEXT("라운드 안내")));
+    TestFalse(TEXT("Monster codex removed"), HasText(TEXT("몬스터 도감")));
+    TestTrue(TEXT("Hero starts with actual two-star stats"), HasText(TEXT("2성 · 기본 능력치")));
+
+    UBasicButton* PartyCard = nullptr;
+    UBasicButton* OneStar = nullptr;
+    UBasicButton* TwoStars = nullptr;
+    UBasicButton* HeroCard = nullptr;
+    for (auto* Child : Children)
+    {
+        auto* Button = Cast<UBasicButton>(Child);
+        if (!Button) continue;
+        const FString Text = TextOf(Button);
+        if (Button->HoverAction && Text.Contains(TEXT("코스트"))) PartyCard = Button;
+        if (Button->HoverAction && Text.Contains(TEXT("견습"))) HeroCard = Button;
+        if (Text.TrimStartAndEnd() == TEXT("1성")) OneStar = Button;
+        if (Text.TrimStartAndEnd() == TEXT("2성")) TwoStars = Button;
+    }
+    if (!TestNotNull(TEXT("Party card hover callback"), PartyCard)
+        || !TestNotNull(TEXT("Hero card hover callback"), HeroCard)
+        || !TestNotNull(TEXT("One-star control"), OneStar)
+        || !TestNotNull(TEXT("Two-star control"), TwoStars)) return false;
+    PartyCard->HoverAction();
+    TestTrue(TEXT("Party defaults to one star"), HasText(TEXT("1성 · 기본 능력치")));
+    TwoStars->Action();
+    TestTrue(TEXT("Star control updates details"), HasText(TEXT("2성 · 기본 능력치")));
+    HeroCard->HoverAction();
+    TestEqual(TEXT("Hero hides star controls"), OneStar->GetVisibility(), ESlateVisibility::Collapsed);
+    PartyCard->HoverAction();
+    TestTrue(TEXT("Party star selection survives hero inspection"), HasText(TEXT("2성 · 기본 능력치")));
+    OneStar->Action();
+    TestTrue(TEXT("Can return to one star"), HasText(TEXT("1성 · 기본 능력치")));
+    HeroCard->HoverAction();
+    for (const auto* Unit : TActorRange<ABattleUnitBase>(F.World))
+        TestTrue(TEXT("No live preview units left in title world"), Unit->IsActorBeingDestroyed());
+
+    if (!GUsingNullRHI)
+    {
+        const FVector2D Size(1336, 827);
+        auto* Renderer = new FWidgetRenderer(false);
+        auto* Target = FWidgetRenderer::CreateTargetFor(Size, TF_Bilinear, false);
+        auto Window = SNew(SVirtualWindow).Size(Size);
+        Window->SetContent(Widget);
+        FHittestGrid Grid;
+        Renderer->DrawWindow(Target, Grid, Window, 1.f, Size, 0.f);
+        // Auto-wrapped detail text needs another layout pass after its width is known.
+        Renderer->DrawWindow(Target, Grid, Window, 1.f, Size, 0.f);
+        TArray<FColor> Pixels;
+        FReadSurfaceDataFlags Flags;
+        Flags.SetLinearToGamma(false);
+        Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels, Flags);
+        TArray64<uint8> PNG;
+        FImageUtils::PNGCompressImageArray(1336, 827, Pixels, PNG);
+        const FString Output = FPlatformProcess::UserTempDir() / FString(TEXT("ProjectA-TitleGuide.png"));
+        TestTrue(TEXT("Guide rendered at supplied screenshot size"), FFileHelper::SaveArrayToFile(PNG, *Output));
+        BeginCleanup(Renderer);
+    }
     return true;
 }
 #endif

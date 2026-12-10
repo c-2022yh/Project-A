@@ -171,7 +171,18 @@ void USkillPresentationComponent::RefreshGlows()
 
 void USkillPresentationComponent::Clear()
 {
-    for (auto& Pair : States) if (IsValid(Pair.Value.Effect)) Pair.Value.Effect->DestroyComponent();
+    const ABattleUnitBase* Unit = Cast<ABattleUnitBase>(GetOwner());
+    const bool bFinishNaturally = IsValid(Unit) && !Unit->bInCombat && Unit->IsAlive();
+    for (auto& Pair : States)
+        if (IsValid(Pair.Value.Effect))
+        {
+            if (bFinishNaturally)
+            {
+                Pair.Value.Effect->SetAutoDestroy(true);
+                Pair.Value.Effect->Deactivate();
+            }
+            else Pair.Value.Effect->DestroyComponent();
+        }
     States.Reset(); RestoreMaterials();
 }
 

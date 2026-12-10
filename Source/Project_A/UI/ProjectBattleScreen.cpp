@@ -1,4 +1,5 @@
 #include "ProjectBattleScreen.h"
+#include "BattleHUDSubsystem.h"
 #include "BasicButton.h"
 #include "ProjectUITheme.h"
 #include "../AutoBattleGameMode.h"
@@ -185,13 +186,6 @@ TSharedRef<SWidget> UProjectBattleScreen::RebuildWidget()
     ProfilePosition = UProjectUITheme::Pin(*Canvas, *ProfileFrame, FVector2D::ZeroVector, FVector2D(0, 1), FVector2D::ZeroVector);
     Show(ProfileFrame, false);
 
-    Feedback = UProjectUITheme::Label(Tree, {}, 15, UProjectUITheme::Text);
-    Feedback->SetJustification(ETextJustify::Center);
-    Feedback->SetWrapTextAt(420.f);
-    auto* FeedbackFrame = UProjectUITheme::Frame(Tree, Feedback, FMargin(12.f, 6.f));
-    FeedbackFrame->SetVisibility(ESlateVisibility::Collapsed);
-    UProjectUITheme::Pin(*Canvas, *FeedbackFrame, FVector2D(0.5, 0.64), FVector2D(0.5, 0.5), FVector2D::ZeroVector);
-
     for (UWidget* Frame : { ShopFrame.Get(), RewardFrame.Get(), InventoryFrame.Get(), UnitFrame.Get(), StatusFrame.Get() })
         Show(Frame, false);
     return Super::RebuildWidget();
@@ -361,7 +355,7 @@ void UProjectBattleScreen::RestartCurrentMatch()
 
 void UProjectBattleScreen::ReturnToTitle()
 {
-    if (ClosePauseMenu()) UGameplayStatics::OpenLevel(this, TEXT("/Game/UITestMap/TitleMap"));
+    if (ClosePauseMenu()) UGameplayStatics::OpenLevel(this, TEXT("/Game/UITestMap/TitleLineupPreview"));
 }
 
 void UProjectBattleScreen::QuitGame()
@@ -372,13 +366,16 @@ void UProjectBattleScreen::QuitGame()
 void UProjectBattleScreen::Refresh(const FShopMatchState& Match)
 {
     const bool bReady = IsValid(Transactions) && Match.Phase != EShopPhase::Inactive && Match.Phase != EShopPhase::Finished;
-    Show(ShopFrame, bReady && Match.Phase != EShopPhase::RewardSelection);
-    Show(RewardFrame, bReady && Match.Phase == EShopPhase::RewardSelection);
+    const auto* Mode=GetWorld()->GetAuthGameMode<AAutoBattleGameMode>();
+    FShopMatchState DisplayMatch=Match;
+    if(bReady&&Mode&&Mode->IsHeroEvolutionBlocking()&&!Transactions->Shop->GetRewards().IsEmpty())DisplayMatch.Phase=EShopPhase::RewardSelection;
+    Show(ShopFrame, bReady && DisplayMatch.Phase != EShopPhase::RewardSelection);
+    Show(RewardFrame, bReady && DisplayMatch.Phase == EShopPhase::RewardSelection);
     Show(InventoryFrame, bReady);
     Show(UnitFrame, bReady && RenderedUnit.IsValid());
     if (!bReady) return;
     RefreshShop(Match);
-    RefreshRewards(Match);
+    RefreshRewards(DisplayMatch);
     RefreshInventory(Match);
     RefreshUnit(Match);
 }
@@ -387,7 +384,7 @@ void UProjectBattleScreen::RefreshShop(const FShopMatchState& Match)
 {
     const auto& Shop = *Transactions->Shop;
     Gold->SetText(FText::Format(LOCTEXT("Gold", "{0} 골드"), Shop.GetGold()));
-    Reroll->SetIsEnabled(Match.CanTrade() && Shop.GetGold() >= AShopManager::RerollCost);
+    Reroll->SetIsEnabled(Match.CanTrade());
     Lock->SetIsEnabled(Match.CanTrade());
     Lock->SetLabel(Shop.IsShopLocked() ? LOCTEXT("Locked", "잠금 해제") : LOCTEXT("Lock", "잠금"));
     Offers->ClearChildren();
@@ -402,7 +399,7 @@ void UProjectBattleScreen::RefreshShop(const FShopMatchState& Match)
         {
             if (IsValid(Transactions)) Report(Transactions->RequestBuy(Index, Revision));
         });
-        Button->SetIsEnabled(bAvailable && Match.CanTrade() && Shop.GetGold() >= Offer.Cost);
+        Button->SetIsEnabled(bAvailable && Match.CanTrade());
         auto* Body = WidgetTree->ConstructWidget<UVerticalBox>();
         auto* Name = UProjectUITheme::Label(*WidgetTree, bAvailable ? UnitName(Shop, Offer.UnitId) : FText::GetEmpty(), 17,
             UProjectUITheme::Text, true);
@@ -496,6 +493,7 @@ void UProjectBattleScreen::RefreshRewards(const FShopMatchState& Match)
             Stack(*Body, Stars, 3);
         }
         Button->SetBody(Body);
+        if(const auto* Mode=GetWorld()->GetAuthGameMode<AAutoBattleGameMode>();Mode&&Mode->IsHeroEvolutionBlocking())Button->SetIsEnabled(false);
         Row(*Rewards, Sized(*WidgetTree, Button, 146.f, 82.f));
     }
 }
@@ -551,7 +549,7 @@ void UProjectBattleScreen::RefreshUnit(const FShopMatchState& Match)
             FText::Format(LOCTEXT("Stats", "HP {0}   ·   공격 {1}"), FMath::RoundToInt(Profile.MaxHP), FMath::RoundToInt(Profile.AttackDamage)),
             12, UProjectUITheme::Muted));
     }
-    auto* Sell = MakeButton(LOCTEXT("Sell", "기물 판매"), [this, Id = Unit.Id]
+    auto* Sell = MakeButton(LOCTEXT("Sell", "기물 방출"), [this, Id = Unit.Id]
     {
         if (IsValid(Transactions) && Id == FindSelectedUnit()) Report(Transactions->RequestSell(Id));
     });
@@ -717,7 +715,6 @@ void UProjectBattleScreen::EquipSelected(FName Item)
 
 void UProjectBattleScreen::Report(ETransactionResult Outcome)
 {
-    if (!Feedback) return;
     FText Message;
     switch (Outcome)
     {
@@ -729,9 +726,8 @@ void UProjectBattleScreen::Report(ETransactionResult Outcome)
         case ETransactionResult::Unavailable: Message = LOCTEXT("Unavailable", "잠시 후 다시 시도하세요."); break;
         case ETransactionResult::ChangeRejected: Message = LOCTEXT("ChangeRejected", "현재 배치에서 변경할 수 없습니다."); break;
     }
-    Feedback->SetText(Message);
-    if (UWidget* Frame = Feedback->GetParent())
-        Frame->SetVisibility(Message.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+    if (!Message.IsEmpty())
+        if (auto* UI = GetWorld()->GetSubsystem<UBattleHUDSubsystem>()) UI->ShowNotice(Message.ToString());
     MarkDirty();
 }
 

@@ -76,6 +76,21 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Judgment|Stun", meta=(ClampMin="0", Units="s"))
     float StunSeconds = 1.5f;
 
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Judgment|Taunt", meta=(ClampMin="0", Units="s"))
+    float TauntSeconds = 3.f;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Judgment|Shield", meta=(ClampMin="0"))
+    float OneStarShieldAt100AP = 200.f;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Judgment|Shield", meta=(ClampMin="0"))
+    float TwoStarShieldAt100AP = 360.f;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Judgment|Shield", meta=(ClampMin="0", Units="s"))
+    float ShieldSeconds = 4.f;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Judgment|Shield")
+    FSkillStatePresentation ShieldPresentation;
+
 protected:
     virtual void ApplyStrikeHit(ABattleUnitBase* Target, const FUnitDamageRequest& Damage) override;
 };

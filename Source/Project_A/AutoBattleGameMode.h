@@ -14,6 +14,8 @@ class ABoardManager;
 class ABoardTile;
 class AShopTransactionManager;
 class UMainMapShopPlacement;
+class UHeroEvolutionComponent;
+class UHeroEvolutionChoiceWidget;
 class UUserWidget;
 enum class ESlateVisibility : uint8;
 
@@ -158,6 +160,10 @@ public:
     TObjectPtr<AShopTransactionManager> MainMapShop;
     UPROPERTY(EditDefaultsOnly, Category="Shop", meta=(ClampMin="0"))
     int32 MainMapShopStartingGold = 5;
+    // 상점 제외 여부와 무관하게 이 행의 2성 용사를 첫 시작 대기석에 지급한다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Party", meta=(RowType="UnitDefinition"))
+    FDataTableRowHandle StartingPartyHero;
+    bool EnsureStartingPartyHero();
     virtual FShopMatchState GetShopMatchState_Implementation() const override;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Game")
     EGamePhase CurrentPhase = EGamePhase::Preparation;
@@ -167,6 +173,8 @@ public:
     int32 MaxRound = 1;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Round", meta=(ClampMin="1"))
     int32 MaxBoardUnits = 3;
+    bool ValidatePartyHeroDeployment();
+    bool IsHeroEvolutionBlocking() const { return bHeroEvolutionBlocking; }
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Battle Setup")
     TArray<FUnitSpawnInfo> UnitRoster;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Battle Setup", meta=(ClampMin="0"))
@@ -218,6 +226,8 @@ public:
     UFUNCTION(BlueprintCallable, Category="Round") void AdvanceRound();
     UFUNCTION(BlueprintCallable, Category="Game") void RestartBattle();
     UFUNCTION(BlueprintPure, Category="Game") int32 GetDeployedPlayerCount() const;
+    // 준비 단계에서 남은 한도를 대기석 왼쪽부터 채운다. 기존 배치는 이동하지 않는다.
+    UFUNCTION(BlueprintCallable, Category="Game|Preparation") bool AutoDeployWaitingUnits(FString& FailureReason);
     // 보상 선택 중에는 다음 전투의 라운드를 표시한다. 보상 지급 기준은 완료한 라운드다.
     UFUNCTION(BlueprintPure, Category="Game") int32 GetDisplayedRound() const { return RewardPreviewRound > 0 ? RewardPreviewRound : CurrentRound; }
     UFUNCTION(BlueprintPure, Category="Game") int32 GetAliveTeamCount(EBattleTeam Team) const;
@@ -244,7 +254,16 @@ protected:
     void ReceiveGamePhaseChanged(EGamePhase Phase);
 
 private:
+    bool BeginHeroEvolutionBeforeReward(int32 Round, FGuid RequestId);
+    bool ChooseHeroEvolution(int32 Index);
+    UFUNCTION() void HeroEvolutionFinished(ABattleUnitBase* Unit, bool bSuccess);
+    bool bHeroEvolutionBlocking = false;
+    int32 DeferredHeroRewardRound = 0;
+    FGuid DeferredHeroRewardId;
+    UPROPERTY(Transient) TObjectPtr<UHeroEvolutionComponent> ActiveHeroEvolution;
+    UPROPERTY(Transient) TObjectPtr<UHeroEvolutionChoiceWidget> HeroEvolutionChoice;
     friend class FFinalRoundWithoutRewardTest;
+    bool bAutoDeploymentInProgress = false;
     friend class FRewardPreviewRoundTest;
     bool PrepareManagedRewardPreview(int32 CompletedRound);
     int32 RewardPreviewRound = 0;

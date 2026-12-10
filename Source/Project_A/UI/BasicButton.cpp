@@ -1,5 +1,6 @@
 #include "BasicButton.h"
 #include "ProjectUITheme.h"
+#include "../Audio/BattleAudioSubsystem.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
 #include "Components/TextBlock.h"
@@ -41,6 +42,7 @@ TSharedRef<SWidget> UBasicButton::RebuildWidget()
         }
         Button->SetContent(Body ? Body.Get() : Label.Get());
         Button->OnClicked.AddDynamic(this, &UBasicButton::Clicked);
+        Button->OnHovered.AddDynamic(this, &UBasicButton::Hovered);
         WidgetTree->RootWidget = Button;
     }
     return Super::RebuildWidget();
@@ -48,6 +50,13 @@ TSharedRef<SWidget> UBasicButton::RebuildWidget()
 
 void UBasicButton::Clicked()
 {
+    if (auto* Audio = UBattleAudioSubsystem::Find(this)) Audio->PlayInterfaceFeedback(true);
     if (Action) Action();
     OnClicked.Broadcast();
+}
+void UBasicButton::Hovered()
+{
+    if (!GetIsEnabled()) return;
+    if (auto* Audio = UBattleAudioSubsystem::Find(this)) Audio->PlayInterfaceFeedback(false);
+    if (HoverAction) HoverAction();
 }

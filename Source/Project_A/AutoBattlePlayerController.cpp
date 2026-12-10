@@ -375,8 +375,8 @@ void AAutoBattlePlayerController::UpdateDraggedUnitLocation()
     const float RayDistance = (UnitDragSurfaceZ - RayOrigin.Z) / RayDirection.Z;
     if (!FMath::IsFinite(RayDistance) || RayDistance < 0.0f) return;
     FVector NewLocation = RayOrigin + RayDirection * RayDistance;
-    NewLocation.Z += 1.0f
-        + FMath::Max(0.0f, UnitDragHeightOffset);
+    // 배치 시와 같은 바닥 높이를 사용하고 드래그 전용 띄우기 보정은 적용하지 않는다.
+    NewLocation.Z = UnitDragSurfaceZ + 1.0f;
     Unit->SetActorLocation(NewLocation, false, nullptr, ETeleportType::TeleportPhysics);
 }
 
@@ -455,10 +455,7 @@ void AAutoBattlePlayerController::RequestStartCombat()
     if (IsUnitDragActive() || DragNotificationDepth > 0 || !IsValid(Board) || !Board->IsPlacementEnabled()) return;
     if (AAutoBattleGameMode* Mode = Cast<AAutoBattleGameMode>(UGameplayStatics::GetGameMode(this)))
     {
-        if (IsUnitPlacementPhaseActive())
-        {
-            if (!IsValid(Mode->BoardManager) || !Mode->BoardManager->SavePlayerFormation()) return;
-        }
+        // 자동 배치가 끝난 뒤의 진형 저장은 GameMode가 처리한다.
         Mode->RequestCombatStart();
     }
 }

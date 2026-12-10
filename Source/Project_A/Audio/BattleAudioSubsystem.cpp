@@ -7,6 +7,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundClass.h"
 #include "Sound/SoundMix.h"
+#include "../UI/BattleHUDStyle.h"
 
 namespace {const TCHAR* AudioSlot=TEXT("ProjectA_AudioPreferences");}
 
@@ -94,4 +95,9 @@ void UBattleAudioSubsystem::PlayEvent(EBattleAudioEvent Event)
         case EBattleAudioEvent::Defeat:Sound=Settings->DefeatSound;break;
     }
     PlayUI(Sound,Settings->CueVolume);
+}
+void UBattleAudioSubsystem::PlayInterfaceFeedback(bool bClick)
+{
+    if (const auto* Style = LoadObject<UBattleHUDStyle>(nullptr, TEXT("/Game/BluePrints/Widget/DA_BattleHUDStyle.DA_BattleHUDStyle")))
+        PlayUI(bClick ? Style->ClickSound : Style->HoverSound, Style->UISoundVolume);
 }

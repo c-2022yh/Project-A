@@ -1,5 +1,9 @@
 # 1~3코스트 스킬 공통 연출 설정
 
+## 방어력·마법 저항력 감소 아이콘 위치
+
+`BP_UnitBase → StatusVisualRoot → ArmorBreakIcon / MagicResistBreakIcon`에서 Sprite, 상대 위치, 크기를 조절한다. StatusVisualRoot는 실행 중 유닛 회전과 분리되고 카메라의 수평 오른쪽 방향을 X축으로 사용한다. 따라서 상대 X가 음수이면 화면 왼쪽, 양수이면 화면 오른쪽에 표시되며 유닛 이동은 따라간다. Z는 높이, Y는 수평 깊이 방향이다. 기절 Niagara도 같은 표시 루트 아래에서 기존 설정을 유지한다.
+
 스킬 BP의 **클래스 디폴트 → Presentation → Presentation**에서 지정한다. 기본값은 비어 있으므로 기존 BP/몽타주 연출은 그대로 재생된다. 기존에 완성한 기사·마법사·궁수를 새 설정으로 옮길 필요는 없다.
 
 ## 공통 슬롯

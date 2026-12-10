@@ -19,6 +19,8 @@ class UWidgetComponent;
 class UUnitStatusWidget;
 class UUnitSkillBase;
 class AMergeMaterialVisual;
+class USoundBase;
+class UHeroEvolutionComponent;
 class UNiagaraComponent;
 class USkillPresentationComponent;
 class UBillboardComponent;
@@ -78,6 +80,11 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Status Widget", meta=(ClampMin="8",ClampMax="64",ToolTip="머리 위 장착 아이템 아이콘 크기. 기본 36. 실제 화면 픽셀은 HUD 배율에 따라 달라진다.")) float StatusItemIconSize = 36.f;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Unit|Board") TObjectPtr<ABoardManager> BoardManager = nullptr;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Setup") FDataTableRowHandle UnitData;
+    // 견습 용사 BP에서 켠다. 진화 후에도 같은 액터의 주인공 표시는 유지한다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Unit|Setup", meta=(DisplayName="Party Hero"))
+    bool bIsPartyHero = false;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Unit|Components") TObjectPtr<UHeroEvolutionComponent> HeroEvolution;
+    bool TransformForEvolution(FDataTableRowHandle NewData, FString& Error);
     UPROPERTY(EditAnywhere, BlueprintReadWrite, BlueprintSetter=SetTeamType, Category="Unit|Setup") EBattleTeam TeamType = EBattleTeam::Player;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Setup", meta=(ClampMin="1", ClampMax="2")) int32 StarLevel = 1;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Unit|Policy") FUnitCombatPolicy CombatPolicy;
@@ -132,8 +139,8 @@ public:
     // 초기화와 배치가 끝난 뒤 호출한다. 재생 실패/미설정은 0, 성공은 재생 시간을 반환한다.
     UFUNCTION(BlueprintCallable, Category="Unit|Visual") float PlaySpawnAnimation();
     // StopCombat 뒤에 호출한다. 재생에 성공하면 몽타주 길이를 반환한다.
-    UFUNCTION(BlueprintCallable, Category="Unit|Visual") float PlayVictoryAnimation(float DurationSeconds = 0.f);
-    UFUNCTION(BlueprintPure, Category="Unit|Visual") bool IsVictoryAnimationActive() const { return VictoryPresentationRemaining > 0.f; }
+    UFUNCTION(BlueprintCallable, Category="Unit|Visual") float PlayVictoryAnimation(float DurationSeconds = 0.f, bool bLoopUntilStopped = false);
+    UFUNCTION(BlueprintPure, Category="Unit|Visual") bool IsVictoryAnimationActive() const { return bLoopVictoryPresentation || VictoryPresentationRemaining > 0.f; }
     UFUNCTION(BlueprintPure, Category="Unit|State") bool HasArmorBreak() const;
     UFUNCTION(BlueprintPure, Category="Unit|State") bool HasMagicResistBreak() const;
     UFUNCTION(BlueprintCallable, Category="Unit|Stats") void RecalculateStats();
@@ -143,6 +150,13 @@ public:
     // BP에서는 이펙트/사운드/별 표시만 처리하고 실제 합성이나 유닛 이동을 다시 실행하지 않는다.
     UFUNCTION(BlueprintImplementableEvent, Category="Unit|Presentation", meta=(DisplayName="Unit Merged"))
     void ReceiveMerged(const TArray<FVector>& MaterialLocations, int32 UnspawnedMaterialCount);
+    // 성공한 거래의 연출 시작점. 사운드 재생 후 기존 BP 합성 이벤트를 호출한다.
+    void PlayMergePresentation(const TArray<FVector>& MaterialLocations, int32 UnspawnedMaterialCount);
+    // '슈우웅 → 팅'이 포함된 사운드 하나를 지정한다. 비워두면 기존 무음 동작을 유지한다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Unit|Presentation|Merge")
+    TObjectPtr<USoundBase> MergeSound = nullptr;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Unit|Presentation|Merge", meta=(ClampMin="0.0", ClampMax="1.0"))
+    float MergeSoundVolume = 0.8f;
     // 사라지는 1성의 외형 전용 Actor. 기본 클래스로 바로 동작하며 BP 자식으로 모션/페이드 조절 가능.
     // None으로 지정하면 재료 사망/페이드 연출만 생략한다. 실제 합성과 결과 유닛 BP 이벤트는 유지한다.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Unit|Presentation")
@@ -182,6 +196,9 @@ public:
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") float ReceiveHealing(float Amount, ABattleUnitBase* Healer);
     UFUNCTION(BlueprintCallable, Category="Unit|Combat") float GainMana(float Amount);
     UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool AddShield(FName EffectId, float Amount, float Duration);
+    // 도발은 일반 공격 대상을 강제한다. 이미 시작한 스킬의 고유 타깃 선택은 유지한다.
+    UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool ApplyTaunt(ABattleUnitBase* Source, float Duration);
+    UFUNCTION(BlueprintPure, Category="Unit|Effects") ABattleUnitBase* GetTauntSource() const;
     UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool AddModifier(FName EffectId, const FUnitStatModifier& Modifier, float Duration);
     UFUNCTION(BlueprintCallable, Category="Unit|Effects") bool RemoveEffect(FName EffectId);
     UFUNCTION(BlueprintPure, Category="Unit|Effects") float GetPeriodicDamageRemaining(FName EffectId) const;
@@ -289,6 +306,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<ABoardTile> PreparationTile = nullptr;
     UPROPERTY(Transient) TObjectPtr<ABoardTile> ReservedTile = nullptr;
     UPROPERTY(Transient) TMap<FName, FUnitStatModifier> Upgrades;
+    bool bEvolutionDataChange = false;
     UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> DeathFadeMaterials;
     float DeathVisualElapsed = 0.f;
     float DeathAnimationSeconds = 0.f;
@@ -303,11 +321,14 @@ private:
     // 값은 기여자의 전투 세대이며 라운드를 떠났다가 재참가한 같은 Actor를 구분한다.
     TMap<TWeakObjectPtr<ABattleUnitBase>, int32> DamageContributors;
     TSet<int32> UnreachableTargets;
+    TWeakObjectPtr<ABattleUnitBase> TauntSource;
+    float TauntRemaining = 0.f;
     TMap<FName, float> GrowthThisCombat;
     TWeakObjectPtr<ABattleUnitBase> ActionTarget;
     UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveStunMontage = nullptr;
     UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveVictoryMontage = nullptr;
     float VictoryPresentationRemaining = 0.f;
+    bool bLoopVictoryPresentation = false;
     bool bStunEffectRequested = false;
     EUnitPlacement PreparationPlacement = EUnitPlacement::Unplaced;
     FUnitDamageRequest TriggerContext;
@@ -348,6 +369,7 @@ private:
     float SkillCastingStartTime = 0.f;
     UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveSkillCastingMontage;
     UPROPERTY(Transient) TObjectPtr<UAnimMontage> ActiveSkillReleaseMontage;
+    bool bTargetRefreshPending = false;
     float RetargetTimer = 0.f;
     float BlockedSeconds = 0.f;
     float PreCastMana = 0.f;
@@ -373,8 +395,8 @@ private:
     void ChangeAction(EUnitActionState State);
     void CancelAction(bool bRefundMana = false);
     void ReleaseMove(bool bCompleted);
-    void Die();
-    void NotifyKillParticipants();
+    void Die(const FUnitDamageRequest* KillingDamage = nullptr);
+    void NotifyKillParticipants(const FUnitDamageRequest* KillingDamage = nullptr);
     void CreateDeathFadeMaterials();
     void SetDeathOpacity(float Opacity);
     void ResetDeathVisual();
@@ -388,6 +410,7 @@ private:
     void TickTileImpacts(float Delta);
     void TickProjectiles(float Delta);
     void TickAction(float Delta);
+    bool TryRetargetCastingSkill();
     void BeginSkillCastingMontage(int32 ActionId);
     void BeginSkillReleaseMontage(int32 ActionId);
     void Think();

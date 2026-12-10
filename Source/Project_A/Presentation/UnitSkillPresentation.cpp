@@ -116,7 +116,13 @@ void UUnitSkillBase::StartAreaImpactVisual(const FVector& Position, int32 Action
 
 void UUnitSkillBase::ClearAreaImpactVisuals()
 {
+    const bool bFinishNaturally = IsValid(OwnerUnit) && !OwnerUnit->bInCombat;
     for (const auto& Pair : EarlyAreaVisuals)
-        if (IsValid(Pair.Value)) Pair.Value->DestroyComponent();
+        if (IsValid(Pair.Value))
+        {
+            // Already-released one-shot visuals finish independently of combat damage and timers.
+            if (bFinishNaturally) Pair.Value->SetAutoDestroy(true);
+            else Pair.Value->DestroyComponent();
+        }
     EarlyAreaVisuals.Reset();
 }

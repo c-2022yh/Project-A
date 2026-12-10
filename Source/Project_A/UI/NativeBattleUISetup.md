@@ -1,5 +1,72 @@
 # C++ 전투 HUD 설정과 확인
 
+## 피해 종류 표시
+
+피해량 패널의 범례·분할 막대·상세 툴팁에는 물리와 마법만 표시한다. 표시 피해량·비율·정렬 기준도 물리+마법 합계다. 내부 전투 피해 종류와 원본 기록은 유지한다.
+
+## 아이콘 크기
+
+`DA_BattleHUDStyle → Layout → Icons`에서 `Unit Info Skill Icon Size`(유닛 정보창), `Skill Description Icon Size`(스킬 설명 카드), `Hover Tooltip Icon Size`(일반 호버 툴팁)를 조절한다. 기본 48이며 16~96 범위다. 제목 위치·설명 카드 높이·스킬 행 간격도 같이 조절된다. 장착 아이템 설명 카드의 아이콘은 기존 크기를 유지한다.
+
+## 라운드 정보와 피해량 패널 (2026-12-06)
+
+오른쪽 위 라운드·배치 인원과 그 아래 피해량을 별도 배경 패널로 표시한다. 총 피해량 하단 합계는 제거한다. 피해량 패널은 여섯 유닛이 스크롤 없이 보이는 높이를 최소로 확보하고, 일곱 이상일 때만 스크롤한다. `DA_BattleHUDStyle → Layout → Meter Size`는 피해량 패널 크기이며, 최소 높이보다 큰 Y값은 그대로 적용한다. `Meter Margin`은 전체 묶음의 오른쪽·위 여백, `Round Meter Gap`은 두 패널 사이 간격이다. 라운드 패널 높이는 해당 폰트 크기에 맞춰 계산한다.
+
+## 상점 코스트 테두리 (2026-12-06)
+
+`DA_BattleHUDStyle → Style → Shop Cost`에서 `Cost 1 Border`~`Cost 5 Border`를 조절한다. 기본은 회색/초록/파랑/보라/금색이다. `Shop Cost Border Width` 기본값은 3이며 `Shop Cost Hover Highlight`는 호버 시 밝아지는 정도(기본 0.3)이다. 코스트는 유닛 정의의 Cost를 사용한다. 일반 상점의 유닛 카드 바깥 테두리에만 적용하며 가격·초상화·배경은 기존 표시를 유지한다. 보상 카드와 빈 슬롯도 기존 스타일을 유지한다. 저장 후 Play를 다시 시작하면 적용된다.
+
+## 마우스 커서 이미지 (2026-12-06)
+
+`DA_BattleHUDStyle → Cursor → Cursor Icon`에 투명 배경 텍스처를 지정한다. `Cursor Size`는 기본 48×48이며 `Cursor Hotspot`은 이미지 안에서 클릭되는 기준점(0~1)이다. 화살촉이 왼쪽 위 끝이면 0,0, 이미지에 여백이 있으면 화살촉이 있는 비율로 맞춘다. 비워두면 기본 커서가 유지된다. 저장 후 Play를 다시 시작하면 적용된다. 이미지 임포트는 UserInterface2D 압축 / UI 텍스처 그룹을 권장한다.
+
+## 설명 카드 여백과 드래그 높이 (2026-12-06)
+
+`DA_BattleHUDStyle → Layout → Unit Info → Description Padding`에서 스킬·장착 아이템 설명 카드의 Left / Top / Right / Bottom 안쪽 여백을 조절한다. `Description Card Spacing`은 카드 사이 세로 간격이다. 여백을 포함해 줄바꿈과 카드 높이를 계산한다. 값은 HUD 기준 해상도 단위이며 0~64 범위로 적용된다.
+
+유닛 드래그는 배치 표면 높이를 유지한다. 이전 `Unit Drag Height Offset` 값은 BP 호환용으로 남아 있지만 드래그 높이에 적용하지 않는다.
+
+## 전투 시작 시 대기석 자동 배치 (2026-12-06)
+
+전투 시작 버튼/Enter 요청 시 준비 단계의 남은 출전 한도를 대기석 왼쪽(Slot Index 오름차순)부터 채운다. 보드는 Row 0의 Column 0→4 순서이며 그다음 Row 1의 Column 0부터 이어진다. 기존 수동 배치는 이동하지 않고 점유된 칸·이동 불가 칸·예약 칸은 건너뛴다. 유닛이나 빈 칸이 부족하면 가능한 만큼만 배치한다. 자동 배치 후의 진형을 저장하므로 다음 라운드 복구에도 포함된다. 보상 선택 중·드래그 중·배치 잠금 상태에는 자동 배치하지 않는다.
+
+`AutoBattleGameMode → Auto Deploy Waiting Units`는 준비 단계에서 같은 규칙을 호출하는 BP용 함수다. 일반 게임 진행은 직접 연결할 필요 없이 기존 시작 경로에서 호출한다.
+
+## 직접 작성하는 스킬 설명 (2026-12-06)
+
+각 스킬 BP 클래스 디폴트 → UI → Description에 문구와 `{DAMAGE:0}`, `{AD_RATIO}%`, `{DURATION}` 등의 포맷을 작성한다. UI → Tooltip → Append Automatic Tooltip Stats를 끄면 기존 자동 수치 설명을 추가하지 않는다. Show Tooltip Header도 끄면 액티브/패시브·마나 줄까지 직접 구성할 수 있다. 기존 BP의 문구나 체크값은 자동 변경하지 않는다. 전체 포맷, 실제 필드명, 스킬별 복사 예시는 [SkillTooltipFormats.md](SkillTooltipFormats.md)에 정리했다.
+
+## 에디터 폰트 크기 설정 (2026-12-06)
+
+`/Game/BluePrints/Widget/DA_BattleHUDStyle → Fonts`에서 크기를 바꾼다. 값은 Reference Size 기준이며 화면에는 기존 HUD 배율을 적용한다. 기존 Style → Font는 글꼴 종류에 사용하며 크기는 아래 항목별 값을 사용한다.
+
+| 항목 | 적용 위치 |
+|---|---|
+| Unit Info Fonts | 유닛 이름, 별, 체력/마나 라벨·숫자, 메타 정보, 능력치 라벨·숫자, 스킬 요약 이름·종류 |
+| Skill Description Fonts → Title / Body | 펼쳐진 스킬 설명 제목 / 본문 |
+| Item Description Fonts → Title / Body | 펼쳐진 장착 아이템 설명 제목 / 본문 |
+| Inventory Fonts | 아이템 보관함, 개수, 전투 시작·설정 버튼 |
+| Damage Fonts | 라운드, 배치 인원, 피해량 행과 합계 |
+| Shop Fonts | 상점·보상 제목, 카드 이름·보조 문구, 가격, 판매 영역 |
+| Tooltip Fonts | 보관함 아이템·피해량 등 일반 호버 툴팁 제목 / 본문 |
+| Audio Fonts / Result Fonts | 사운드 설정 창 / 라운드 결과 창 |
+
+`Auto Shrink Description Fonts`는 설명 카드 묶음이 화면보다 길 때 본문을 자동 축소한다. `Minimum Description Font Size`는 그 하한이며, 원래 지정한 본문 크기가 더 작으면 지정한 크기를 유지한다. 체크를 끄면 지정 크기를 그대로 사용한다. 폰트에 맞춰 설명 줄바꿈과 카드 높이를 다시 계산하며, 화면을 넘는 분량은 마지막 줄을 생략한다. 기본 정보창도 폰트에 맞춰 행 간격과 크기를 확보한다. 상점·피해량 등 고정 패널에서 큰 글자를 쓰려면 Layout의 패널 크기도 함께 조절한다.
+
+저장한 다음 Play를 다시 실행하면 적용된다. 개별 숫자 조절에는 C++ 빌드가 필요 없다. 기존 데이터 에셋에 저장한 사운드·이미지·색상·배치 값은 유지한다.
+
+## 화염구 캐스팅 대상 사망 (2026-12-06)
+
+`BP_Skill_MageFireball → Cast Timing → Retarget On Cast Target Death`는 기본으로 켜진다. 캐스팅 중 대상이 죽으면 사거리 안에서 살아 있고 공격 가능한 다른 적을 찾아 방향과 발사 대상을 바꾼다. 기존 캐스팅 시간·Action Id를 유지하고 마나를 추가 소모하지 않는다. 타이머/Notify 발사 모두 적용한다. 대체 대상이 없으면 발사 시 마나를 원래 값으로 돌려주고 다음 유효한 시전 기회에 사용한다. 발사된 투사체는 대상이 고정된다. 이 옵션을 켜지 않은 다른 스킬의 기존 대상 소멸 처리는 유지한다.
+
+## 유닛 호버 정보창 (2026-12-06)
+
+유닛 호버 0.2초 후 작은 기본 정보창과 별도 스킬/아이템 설명 카드들을 함께 표시한다. 호버를 벗어나거나 드래그를 시작하면 바로 닫으며 정보창 자체는 월드 클릭을 가로채지 않는다. 기본 창은 유닛 가까이에, 설명 카드는 그 바깥쪽에 배치한다. 장착 아이템마다 카드가 하나씩 추가되며 빈 슬롯은 그리지 않는다. 긴 묶음은 위로 올리고 필요한 경우 본문 글자 크기를 줄여 화면/상점 영역 안에 유지한다.
+
+`DA_BattleHUDStyle → Layout → Unit Info`에서 `Unit Hover Delay`, `Hover Info Width`(기본 380), `Unit Detail Width`(기본 320)를 조절한다. 현재 작은 기본 창의 크기는 이 새 항목들을 사용하며 기존 Info Size / Equipped Item Size는 호버 창에 적용하지 않는다. 스킬/아이템 카드를 따로 호버할 필요는 없다.
+
+룬 검사 패시브의 자동 이름은 쌍검술이며 실제 AD/AP 계수로 계산한 첫 타 물리 피해와 두 번째 마법 피해를 표시한다. BP의 UI Display Name / Description을 직접 지정한 경우 해당 문구가 우선한다.
+
 ## 보상 선택 중 다음 라운드 미리보기 (2026-12-06)
 
 R1~R4 승리 후 참가 유닛을 복구하고 다음 라운드 적 편성을 생성한 뒤 보상 카드를 연다. 오른쪽 라운드 표시는 다음 라운드이며 `배치 인원 현재 / 한도`도 다음 라운드의 Max Deployed Units를 사용한다. 보상 후보와 클리어 골드는 완료한 라운드의 DT 설정을 유지한다. 보상 수령 후 준비 단계로 진입할 때는 미리 생성한 적을 다시 생성하지 않는다.
@@ -168,7 +235,7 @@ Economy의 One Star / Two Star Refund Rate는 이 기본 판매가에 곱할 추
 
 - `hongmin_`의 공통 UI/타이틀, DPI 비율 조절, 메뉴 및 대기석 합성 변경을 병합했다.
 - 기존 맵은 현재 Battle HUD를 유지한다. `/Game/UITestMap/MainMap_Intergration1`에서는 팀원의 `ProjectBattleScreen`을 사용하며, 두 HUD가 함께 생성되지 않도록 분기한다.
-- 타이틀 확인 맵은 `/Game/UITestMap/TitleMap`이며 시작 버튼은 위 UI 테스트 전투 맵으로 이동한다. 일시정지/결과 메뉴와 전투 시작 자동 배치는 새 전투 화면 경로에 연결되어 있다.
+- 기본 시작 맵은 `/Game/Main/TitleMap`이며 게임 시작 버튼은 `/Game/Main/MainMap_Intergration`을 연다. UI 테스트 전투 맵은 콘텐츠 브라우저에서 직접 열 수 있으며, 일시정지·결과 메뉴와 전투 시작 자동 배치를 확인하는 데 사용한다.
 - 전투 중 대기석 유닛끼리 즉시 합성하는 규칙은 공통 거래 처리에 적용된다. 기존 합성 재료 연출용 위치 저장도 유지한다.
 - 프로젝트 공통 DPI 설정이 변경되므로 기존 메인맵 UI와 다른 해상도에서의 최종 배치는 Play에서 확인한다.
 - UE 5.7 Development Editor 빌드/링크 성공. `ProjectA.UI + ProjectA.Shop + ProjectA.Integration` 7개 검사 모두 성공(검사별 경고/실패 0). 기존 HUD 렌더 이미지도 확인했다. 결과는 `Saved/Automation/TeamUIMerge/index.json`, 빌드/검사 로그는 `Saved/TeamUIMerge`에 보관한다. 엔진 초기화 중 `Condition failed` 로그는 이전 11월 30일 검사 로그에서도 확인되며 이번 7개 검사 결과와는 구분한다. 팀원 타이틀/전투 테스트 맵의 직접 Play 및 메뉴/자동 배치 동작 확인은 남아 있다.

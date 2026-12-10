@@ -22,6 +22,7 @@ public:
     void EnsureWorld(UWorld* World);
     void ConfigureMusic(UAudioComponent* Component);
     void PlayUI(USoundBase* Sound,float Volume=1.f);
+    void PlayInterfaceFeedback(bool bClick);
     void PlayEvent(EBattleAudioEvent Event);
     static FBattleAudioVolumes Normalize(FBattleAudioVolumes Values);
 private:

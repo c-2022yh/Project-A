@@ -25,7 +25,9 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Skill") FUnitSkillDefinition Settings;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Presentation") FUnitSkillPresentation Presentation;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI") FText DisplayName;
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI", meta=(MultiLine=true)) FText Description;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI", meta=(MultiLine=true,ToolTip="문구와 자동 값 포맷을 작성한다. 예: {DAMAGE:0} 피해 (공격력 {AD_RATIO}%). 설정 필드 직접 읽기: {AttackDamageRatio:percent}. 전체 포맷 안내: UI/SkillTooltipFormats.md")) FText Description;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI|Tooltip", meta=(ToolTip="액티브/패시브 종류와 마나를 설명 첫 줄에 표시한다. 끄면 Description부터 시작한다.")) bool bShowTooltipHeader = true;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI|Tooltip", meta=(ToolTip="기존 자동 피해량/버프/지속시간 설명을 뒤에 추가한다. Description을 직접 구성할 때는 해제한다.")) bool bAppendAutomaticTooltipStats = true;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="UI") TObjectPtr<UTexture2D> Icon = nullptr;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Skill|Runtime") TObjectPtr<ABattleUnitBase> OwnerUnit;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Skill|Runtime") int32 Counter = 0;
@@ -54,11 +56,13 @@ public:
     virtual bool OverridesBasicAttackSwingSound() const { return false; }
     virtual bool IsBasicAttackPresentationReady() const { return false; }
     virtual void OnBasicAttackReleased() {}
+    // 근접 평타의 피해 적용 직전 대상/방향을 보관한다. 주 대상 사망 후에도 연계 범위를 유지한다.
+    virtual void PrepareBasicAttackImpact(ABattleUnitBase* Target, const FUnitDamageRequest& Request) {}
     // 근접 평타와 평타 투사체가 실제로 피해를 적용한 뒤 결과를 받는다.
     virtual void OnBasicAttackLanded(const FUnitDamageResult& Result) {}
     // 공통 피해 처리에서 인정한 처치 관여. 사망 이벤트 전의 기록 갱신 전용 native 알림이다.
     // 여기서 피해/전투 종료를 실행하지 않고 스킬 고유 성장 기록만 갱신한다.
-    virtual void OnKillParticipation(ABattleUnitBase* DefeatedUnit);
+    virtual void OnKillParticipation(ABattleUnitBase* DefeatedUnit, const FUnitDamageRequest* KillingDamage = nullptr);
     // 일시 카운트/시전은 제외하고 기물 소유 기록에 옮길 상태만 내보낸다.
     virtual FUnitSkillProgress CapturePersistentProgress() const;
     virtual bool CanRestorePersistentProgress(const FUnitSkillProgress& State) const;
@@ -122,6 +126,8 @@ public:
     UUnitActiveSkill();
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Timing", meta=(ToolTip="체크하면 기절 중에도 진행 중인 시전을 유지한다. 기절 표시는 유지하되 시전 모션을 덮어쓰지 않는다. 해제하면 기절로 시전을 취소한다."))
     bool bPreventStunInterruption = false;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Timing", meta=(ToolTip="대상이 캐스팅 중 사망하면 사거리 안의 다른 적으로 바꾸고 남은 시전을 유지한다. 대체 대상이 없으면 시전 마나를 반환한다. 발사된 투사체는 변경하지 않는다."))
+    bool bRetargetOnCastTargetDeath = false;
     // 기존 BP는 CastSeconds 방식 그대로 유지한다. 켠 스킬만 선딜/후딜을 별도로 사용한다.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cast Timing")
     bool bUseSeparateCastTiming = false;
@@ -158,6 +164,11 @@ class PROJECT_A_API UKnightShieldSkill : public UUnitActiveSkill
     GENERATED_BODY()
 public:
     UKnightShieldSkill();
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Knight Shield", meta=(ClampMin="0",ToolTip="1성 보호막의 주문력 계수. 1.5 = 주문력의 150%.")) float OneStarShieldAPRatio = .3f;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Knight Shield", meta=(ClampMin="0",ToolTip="2성 보호막의 주문력 계수. 추가 성급 배율 없이 이 값만 사용한다.")) float TwoStarShieldAPRatio = .54f;
+    float GetShieldAPRatio() const;
+    virtual FUnitSkillDefinition BuildSettings() const override;
+    virtual void CustomizeEffectValues(TArray<float>& Values) const override;
     virtual void ApplyImpact_Implementation(const FUnitSkillDefinition& Config, ABattleUnitBase* Target, const TArray<float>& Values, const FUnitDamageRequest& Context) override;
 };
 UCLASS(Blueprintable)
@@ -166,6 +177,11 @@ class PROJECT_A_API UMageFireballSkill : public UUnitActiveSkill
     GENERATED_BODY()
 public:
     UMageFireballSkill();
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Fireball|Damage", meta=(ClampMin="0",ToolTip="1성 화염구의 주문력 계수. 1.8 = 주문력의 180%.")) float OneStarDamageAPRatio = 1.f;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Fireball|Damage", meta=(ClampMin="0",ToolTip="2성 화염구의 주문력 계수. 추가 성급 배율 없이 이 값만 사용한다.")) float TwoStarDamageAPRatio = 3.24f;
+    float GetDamageAPRatio() const;
+    virtual FUnitSkillDefinition BuildSettings() const override;
+    virtual void CustomizeEffectValues(TArray<float>& Values) const override;
     virtual void ApplyImpact_Implementation(const FUnitSkillDefinition& Config, ABattleUnitBase* Target, const TArray<float>& Values, const FUnitDamageRequest& Context) override;
 };
 UCLASS(Blueprintable)

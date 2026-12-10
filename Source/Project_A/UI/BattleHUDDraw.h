@@ -1,5 +1,6 @@
 #pragma once
 #include "BattleHUDStyle.h"
+#include "BattleHUDRichText.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
@@ -10,6 +11,21 @@
 
 namespace BattleHUDDraw
 {
+    // 라운드 패널과 피해량 패널을 분리하고 여섯 유닛의 표시 높이를 확보한다.
+    struct FMeterLayout
+    {
+        float RoundHeight,BodyTop,RowTop,RowStep,BodyHeight;
+        explicit FMeterLayout(const UBattleHUDStyle& Style)
+        {
+            const auto& F=Style.DamageFonts;
+            RoundHeight=FMath::Max(100.f,46.f+F.Round+F.Deployment);
+            BodyTop=RoundHeight+FMath::Clamp(Style.RoundMeterGap,0.f,64.f);
+            RowTop=48.f+F.Heading+F.Legend;
+            RowStep=FMath::Max(65.f,FMath::Max(F.UnitName,F.DamageValue)+47.f);
+            BodyHeight=FMath::Max(Style.MeterSize.Y,RowTop+6.f*RowStep+16.f);
+        }
+        int32 VisibleRows() const {return FMath::Max(6,FMath::FloorToInt((BodyHeight-RowTop-16.f)/RowStep));}
+    };
     inline const FLinearColor Muted(0.62f, 0.7f, 0.79f, 1.f);
     inline const FLinearColor Green(0.35f, 0.94f, 0.58f, 1.f);
     inline const FLinearColor Red(1.f, 0.3f, 0.25f, 1.f);
@@ -18,7 +34,8 @@ namespace BattleHUDDraw
     inline FSlateFontInfo Font(const UBattleHUDStyle& Style, float Size)
     {
         FSlateFontInfo Result = Style.Font.FontObject ? Style.Font : FCoreStyle::GetDefaultFontStyle("Regular", 16);
-        Result.Size = FMath::Max(8, FMath::RoundToInt(Size)); return Result;
+        // Size는 화면 배율까지 적용된 값이다. 작은 창에서도 에디터 설정 비율을 유지한다.
+        Result.Size = FMath::Max(1, FMath::RoundToInt(FMath::IsFinite(Size)?Size:16.f)); return Result;
     }
     inline TArray<FString> Wrap(const FString& Text, float Width, const FSlateFontInfo& FontInfo)
     {
@@ -40,15 +57,16 @@ namespace BattleHUDDraw
     struct FPainter
     {
         const FGeometry& G; FSlateWindowElementList& E; int32 Layer; float S; const UBattleHUDStyle& Style;
-        void Box(FSlateRect R, FLinearColor Color, float Radius = 6.f, FLinearColor Border = FLinearColor::Transparent)
+        void Box(FSlateRect R, FLinearColor Color, float Radius = 6.f, FLinearColor Border = FLinearColor::Transparent, float BorderWidth = 1.5f)
         {
             const FVector2D P(R.Left*S, R.Top*S), Size((R.Right-R.Left)*S, (R.Bottom-R.Top)*S);
             if (Border.A > 0.f)
             {
+                const float Inset=FMath::Clamp(BorderWidth,0.f,FMath::Max(0.f,FMath::Min(R.Right-R.Left,R.Bottom-R.Top)*.5f));
                 FSlateRoundedBoxBrush Outer(Border, Radius*S);
                 FSlateDrawElement::MakeBox(E, Layer++, G.ToPaintGeometry(Size, FSlateLayoutTransform(P)), &Outer, ESlateDrawEffect::None, Border);
-                FSlateRoundedBoxBrush Inner(Color, FMath::Max(0.f, Radius-1.5f)*S);
-                FSlateDrawElement::MakeBox(E, Layer++, G.ToPaintGeometry(Size-FVector2D(3*S), FSlateLayoutTransform(P+FVector2D(1.5*S))), &Inner, ESlateDrawEffect::None, Color);
+                FSlateRoundedBoxBrush Inner(Color, FMath::Max(0.f, Radius-Inset)*S);
+                FSlateDrawElement::MakeBox(E, Layer++, G.ToPaintGeometry(Size-FVector2D(2*Inset*S), FSlateLayoutTransform(P+FVector2D(Inset*S))), &Inner, ESlateDrawEffect::None, Color);
             }
             else
             {
@@ -62,6 +80,15 @@ namespace BattleHUDDraw
             const FVector2D Extent=FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Value,FontInfo);
             FSlateDrawElement::MakeText(E, Layer++, G.ToPaintGeometry(Extent.ComponentMax(FVector2D(1,1)),
                 FSlateLayoutTransform(FVector2D(X*S,Y*S))), Value, FontInfo, ESlateDrawEffect::None, Color);
+        }
+        void RichLine(const BattleHUDRichText::FLine& Line,float X,float Y,float Size)
+        {
+            const auto FontInfo=Font(Style,Size*S);
+            for(const auto& Run:Line.Runs)
+            {
+                Text(Run.Text,X,Y,Size,BattleHUDRichText::Color(Run.Tone,Style));
+                X+=FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Run.Text,FontInfo).X/S;
+            }
         }
         void Gold(int32 Amount, float X, float Y, float Size = 18.f)
         {

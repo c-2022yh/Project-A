@@ -1,6 +1,8 @@
 #include "AutoBattleGameMode.h"
 #include "Blueprint/UserWidget.h"
 #include "BoardManager.h"
+#include "BattleUnitBase.h"
+#include "BenchTile.h"
 #include "EngineUtils.h"
 #include "Shop/ItemManager.h"
 #include "Shop/MainMapShopPlacement.h"
@@ -27,6 +29,42 @@ namespace
     }
 }
 
+bool AAutoBattleGameMode::EnsureStartingPartyHero()
+{
+    if (StartingPartyHero.IsNull()) return true;
+    if (!IsValid(BoardManager) || !StartingPartyHero.GetRow<FUnitDefinition>(TEXT("Starting party hero"))) return false;
+    // 초기화 재시도 중에는 이미 지급한 액터를 재사용한다.
+    for (const auto* Unit : BattleUnits)
+        if (IsValid(Unit) && Unit->TeamType == EBattleTeam::Player && Unit->bIsPartyHero) return true;
+
+    ABenchTile* FreeSlot = BoardManager->GetFreeBenchSlot();
+    UClass* SpawnClass = MainMapUnitClass.LoadSynchronous();
+    if (!FreeSlot || !SpawnClass || SpawnClass->HasAnyClassFlags(CLASS_Abstract)) return false;
+    FActorSpawnParameters Params;
+    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    auto* Hero = GetWorld()->SpawnActor<ABattleUnitBase>(SpawnClass, FreeSlot->GetSurfaceLocation(), FRotator::ZeroRotator, Params);
+    if (!IsValid(Hero)) return false;
+    FString Error;
+    Hero->bIsPartyHero = true;
+    const FVector WaitingLocation = FreeSlot->GetSurfaceLocation() + FVector(0.f, 0.f, 1.f);
+    if (!Hero->InitializeUnit(StartingPartyHero, EBattleTeam::Player, 2, Error)
+        || !Hero->SetWaitingPlacement(WaitingLocation))
+    {
+        Hero->Destroy();
+        UE_LOG(LogTemp, Error, TEXT("Starting party hero initialization failed: %s"), *Error);
+        return false;
+    }
+    BattleUnits.Add(Hero);
+    if (!BoardManager->TrySynchronizeBenchOccupancy(Error))
+    {
+        BattleUnits.Remove(Hero);
+        Hero->Destroy();
+        return false;
+    }
+    UE_LOG(LogTemp, Display, TEXT("STARTING_PARTY_HERO: row=%s stars=2 bench=%d"), *StartingPartyHero.RowName.ToString(), FreeSlot->SlotIndex);
+    return true;
+}
+
 bool AAutoBattleGameMode::InitializeMainMapShop()
 {
     if (IsValid(MainMapShop) && MainMapShop->IsConfigured()) return true;
@@ -37,6 +75,7 @@ bool AAutoBattleGameMode::InitializeMainMapShop()
         return false;
     }
     UWorld& World = *GetWorld();
+    if (!EnsureStartingPartyHero()) return false;
     AShopTransactionManager* Transactions = FindOrSpawnShopActor<AShopTransactionManager>(World);
     if (!IsValid(Transactions)) return false;
     if (!Transactions->Shop)
@@ -182,6 +221,7 @@ bool AAutoBattleGameMode::GrantManagedClearGold()
 FShopMatchState AAutoBattleGameMode::GetShopMatchState_Implementation() const
 {
     EShopPhase Phase = EShopPhase::Inactive;
+    if (bHeroEvolutionBlocking) return {EShopPhase::Settlement, CurrentRound, MaxBoardUnits, false};
     if (bManagedDefeated) return {Phase, CurrentRound, MaxBoardUnits, false};
     if (bManagedTestFinished) Phase = EShopPhase::Finished;
     else if (PendingShopRewardId.IsValid() && GetManagedRoundPhase() == 4) Phase = EShopPhase::RewardSelection;
@@ -240,6 +280,8 @@ void AAutoBattleGameMode::ManagedRewardRequested(int32 CompletedRoundNumber, FGu
         ManagedError(TEXT("Shop could not open the requested rewards"));
         return;
     }
+    // 보상 카드를 먼저 확정한다. 진화 중에는 거래 단계가 Settlement로 잠기지만 카드는 표시한다.
+    if (BeginHeroEvolutionBeforeReward(CompletedRoundNumber, RewardRequestId)) return;
     StatusMessage = FString::Printf(TEXT("Round %d: choose a reward and prepare."), GetDisplayedRound());
     SetBattleHUDHiddenForResult(true);
     UE_LOG(LogTemp, Display, TEXT("MAINMAP_SHOP_REWARD_OPEN: round=%d"), CompletedRoundNumber);

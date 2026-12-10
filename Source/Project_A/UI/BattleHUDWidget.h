@@ -2,9 +2,11 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "BattleDamageMeter.h"
+#include "BattleHUDRichText.h"
 #include "BattleHUDWidget.generated.h"
 
 class UBattleHUDStyle;
+class UBattleCursorWidget;
 class UCanvasPanel;
 class UBattleHUDWidget;
 class AShopTransactionManager;
@@ -13,8 +15,8 @@ class USoundBase;
 struct FUnitDefinition;
 DECLARE_MULTICAST_DELEGATE_OneParam(FBattleUISoundRequested, USoundBase*);
 
-enum class EBattleHUDRegion : uint8 { Inventory, Meter, Info, Shop, Tooltip, Result, Settings };
-enum class EBattleHUDAction : uint8 { None, Buy, Reroll, Lock, Reward, CloseInfo, Item, Skill, Damage, StartCombat, Restart, AudioSettings, CloseAudioSettings, AudioVolume, ResetAudio };
+enum class EBattleHUDRegion : uint8 { Inventory, Meter, Info, Shop, Tooltip, Result, Settings, StartCombat };
+enum class EBattleHUDAction : uint8 { None, Buy, Reroll, Lock, Reward, CloseInfo, Item, Skill, Damage, StartCombat, Restart, AudioSettings, CloseAudioSettings, AudioVolume, ResetAudio, ReturnToTitle, PauseMenu };
 struct FBattleHUDHit
 {
     EBattleHUDRegion Region = EBattleHUDRegion::Shop;
@@ -28,6 +30,16 @@ struct FBattleHUDHit
     int32 Index = 0;
     int32 Revision = 0;
     bool bEnabled = true;
+};
+struct FBattleUnitDetailCard
+{
+    bool bSkill=false;
+    float TitleFontSize=17.f,BodyFontSize=15.f,HeaderHeight=50.f,IconSize=32.f;
+    FMargin Padding;
+    FString Title, Body;
+    UTexture2D* Icon=nullptr;
+    TArray<BattleHUDRichText::FLine> Lines;
+    FSlateRect Rect;
 };
 
 // 작은 패널만 입력을 받는다. 화면 전체를 덮는 투명 위젯이 월드 클릭을 삼키지 않는다.
@@ -80,14 +92,23 @@ protected:
     virtual void NativeDestruct() override;
     virtual void NativeTick(const FGeometry&, float) override;
 private:
+    UPROPERTY(Transient) TObjectPtr<UBattleCursorWidget> CursorWidget;
     friend class FNativeBattleHUDInteractionTest;
+    friend class FUnitInfoHoverLayoutTest;
+    TWeakObjectPtr<ABattleUnitBase> InfoHoverCandidate;
+    float InfoHoverSeconds=0.f;
+    FSlateRect InfoMainRect;
+    TArray<FBattleUnitDetailCard> UnitDetailCards;
+    void LayoutUnitInfo();
+    void UpdateUnitHover(float Delta);
+    void SetUnitHoverCandidate(ABattleUnitBase* Unit,float Delta);
     UPROPERTY(Transient) TObjectPtr<UCanvasPanel> Canvas;
     UPROPERTY(Transient) TArray<TObjectPtr<UBattleHUDRegionWidget>> Panels;
     UPROPERTY(Transient) TArray<FBattleDamageEntry> DamageRows;
     mutable TArray<FBattleHUDHit> Hits;
     TWeakObjectPtr<ABattleUnitBase> LastInspected;
-    FSlateRect RegionRects[7];
-    bool RegionVisible[7] = {};
+    FSlateRect RegionRects[8];
+    bool RegionVisible[8] = {};
     bool bAudioSettingsOpen=false;
     TOptional<FBattleHUDHit> VolumeDragHit;
     void UpdateVolumeDrag();
@@ -101,8 +122,6 @@ private:
     TOptional<FBattleHUDHit> PressedHit;
     FString TooltipTitle, TooltipDetail;
     UPROPERTY(Transient) TObjectPtr<UTexture2D> TooltipIcon = nullptr;
-    FString Feedback;
-    float FeedbackSeconds = 0.f;
     float RefreshSeconds = 0.f;
     int32 InventoryPage = 0, MeterScroll = 0;
     FName DraggingItem;
@@ -121,6 +140,7 @@ private:
     void Execute(const FBattleHUDHit&);
     void AddHit(FBattleHUDHit Hit) const;
     const FUnitDefinition* FindDefinition(FName UnitId) const;
+    int32 PaintStartCombat(const FGeometry&, FSlateWindowElementList&, int32) const;
     int32 PaintInventory(const FGeometry&, FSlateWindowElementList&, int32) const;
     int32 PaintMeter(const FGeometry&, FSlateWindowElementList&, int32) const;
     int32 PaintInfo(const FGeometry&, FSlateWindowElementList&, int32) const;

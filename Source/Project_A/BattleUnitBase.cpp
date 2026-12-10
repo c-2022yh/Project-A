@@ -1,5 +1,6 @@
 #include "BattleUnitBase.h"
 #include "Skills/UnitSkill.h"
+#include "Skills/HeroEvolutionComponent.h"
 #include "BoardTile.h"
 #include "BoardManager.h"
 #include "Animation/AnimInstance.h"
@@ -19,6 +20,7 @@
 #include "UI/UnitStatusWidget.h"
 #include "UI/BattleDamageMeter.h"
 #include "Presentation/MergeMaterialVisual.h"
+#include "Audio/BattleAudioSubsystem.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "Presentation/SkillPresentationComponent.h"
@@ -56,6 +58,7 @@ ABattleUnitBase::ABattleUnitBase()
     SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
     SetRootComponent(SceneRoot);
     SkillPresentation = CreateDefaultSubobject<USkillPresentationComponent>(TEXT("SkillPresentation"));
+    HeroEvolution = CreateDefaultSubobject<UHeroEvolutionComponent>(TEXT("HeroEvolution"));
     VisualRoot = CreateDefaultSubobject<USceneComponent>(TEXT("VisualRoot"));
     VisualRoot->SetupAttachment(SceneRoot);
     SkillCastEffect = CreateDefaultSubobject<UNiagaraComponent>(TEXT("SkillCastEffect"));
@@ -115,6 +118,20 @@ ABattleUnitBase::ABattleUnitBase()
     StatusWidgetClass = TSoftClassPtr<UUnitStatusWidget>(FSoftObjectPath(TEXT("/Game/BluePrints/Units/UI/WBP_UnitStatus.WBP_UnitStatus_C")));
 }
 
+void ABattleUnitBase::PlayMergePresentation(const TArray<FVector>& MaterialLocations, int32 UnspawnedMaterialCount)
+{
+    // 재료별로 재생하지 않고, 합성 결과 유닛에서 연출 시작 시 한 번만 재생한다.
+    if (MergeSound && MergeSoundVolume > 0.f && GetWorld() && GetNetMode() != NM_DedicatedServer)
+    {
+        const float Volume = FMath::Clamp(MergeSoundVolume, 0.f, 1.f);
+        if (UBattleAudioSubsystem* Audio = UBattleAudioSubsystem::Find(this))
+            Audio->PlayUI(MergeSound, Volume);
+        else
+            UGameplayStatics::PlaySound2D(this, MergeSound, Volume);
+    }
+    ReceiveMerged(MaterialLocations, UnspawnedMaterialCount);
+}
+
 void ABattleUnitBase::OnConstruction(const FTransform& Transform)
 {
     Super::OnConstruction(Transform);
@@ -134,7 +151,8 @@ void ABattleUnitBase::BeginPlay()
 bool ABattleUnitBase::InitializeUnit(FDataTableRowHandle Data, EBattleTeam Team, int32 Stars, FString& Error)
 {
     Error.Reset();
-    if (bInCombat || IsValid(CurrentTile)) Error = TEXT("Remove the unit from its tile before initialization.");
+    if (bInCombat || (IsValid(CurrentTile) && !bEvolutionDataChange)
+        || (HeroEvolution && HeroEvolution->bEvolving && !bEvolutionDataChange)) Error = TEXT("Remove the unit from its tile before initialization.");
     else if (Placement == EUnitPlacement::Waiting && Team != EBattleTeam::Player) Error = TEXT("Waiting area is player-only.");
     else if (Stars < 1 || Stars > 2) Error = TEXT("Only one-star and two-star units are supported.");
     else if (Team != EBattleTeam::Player && Team != EBattleTeam::Enemy) Error = TEXT("Invalid team.");
@@ -169,6 +187,7 @@ bool ABattleUnitBase::InitializeUnit(FDataTableRowHandle Data, EBattleTeam Team,
         }
     }
     if (!Error.IsEmpty()) { LastValidationMessage = Error; return false; }
+    if (HeroEvolution && !bEvolutionDataChange) HeroEvolution->TotalParticipations = 0;
     // 종류 교체와 승급은 다른 작업이다. 종류 교체는 소유 상태를 새로 만들고 승급은 성장/아이템을 보존한다.
     UnitData = Data; UnitID = Data.RowName; Definition = *Row; TeamType = Team; StarLevel = Stars;
     bInitialized = true; bIsDead = false; bCombatStartedForRound = false;
@@ -199,6 +218,22 @@ bool ABattleUnitBase::InitializeUnit(FDataTableRowHandle Data, EBattleTeam Team,
 FText ABattleUnitBase::GetDisplayName() const
 {
     return Definition.DisplayName.IsEmpty() ? FText::FromName(UnitID) : Definition.DisplayName;
+}
+bool ABattleUnitBase::TransformForEvolution(FDataTableRowHandle NewData, FString& Error)
+{
+    if (!bInitialized || bInCombat || bIsDead) { Error = TEXT("Evolution requires a restored, inactive unit."); return false; }
+    const auto SavedUpgrades = Upgrades;
+    const auto SavedGrowth = PermanentGrowth;
+    const auto SavedTransform = GetActorTransform();
+    const int32 SavedStars = StarLevel;
+    TGuardValue<bool> EvolutionChange(bEvolutionDataChange, true);
+    if (!InitializeUnit(NewData, TeamType, SavedStars, Error)) return false;
+    Upgrades = SavedUpgrades; PermanentGrowth = SavedGrowth;
+    RecalculateStats(); CurrentHP = FinalStats.MaxHealth;
+    CurrentMana = UsesMana() ? FMath::Clamp(FinalStats.StartMana, 0.f, FinalStats.MaxMana) : 0.f;
+    SetActorTransform(SavedTransform);
+    OnHealthChanged.Broadcast(this); OnManaChanged.Broadcast(this);
+    return true;
 }
 
 bool ABattleUnitBase::RefreshUnitFromData()
@@ -570,7 +605,7 @@ EUnitPathResult ABattleUnitBase::RequestCombatStep_Implementation(ABattleUnitBas
 {
     NextTile = nullptr;
     if (!IsValid(BoardManager) && IsValid(CurrentTile)) BoardManager = CurrentTile->OwningBoard;
-    return IsValid(BoardManager) ? BoardManager->TryReserveNextStep(this, Target, MoveId, NextTile) : EUnitPathResult::Unavailable;
+    return IsValid(BoardManager) ? BoardManager->TryReserveCombatStep(this, Target, MoveId, NextTile, BlockedSeconds < 0.25f) : EUnitPathResult::Unavailable;
 }
 void ABattleUnitBase::MovementReservationReleased_Implementation(ABoardTile* Tile, int32 MoveId, bool bCompleted)
 {
@@ -598,6 +633,7 @@ void ABattleUnitBase::StartCombat()
     for (UUnitSkillBase* Instance : SkillInstances) Instance->ResetRuntime();
     BasicAttackCount = BasicHitCount = 0; AttackCooldown = RetargetTimer = BlockedSeconds = 0.f;
     UnreachableTargets.Empty(); CurrentTarget = nullptr;
+    TauntSource.Reset(); TauntRemaining = 0.f;
     CurrentHP = FinalStats.MaxHealth;
     RecalculateStats(); CurrentHP = FinalStats.MaxHealth; CurrentMana = UsesMana() ? FinalStats.StartMana : 0.f;
     RefreshShieldTotal(); OnHealthChanged.Broadcast(this); OnManaChanged.Broadcast(this);
@@ -609,10 +645,11 @@ void ABattleUnitBase::StopCombat()
     if (GetWorld()) GetWorld()->GetSubsystem<UBattleDamageMeter>()->EndUnit(this);
     StopVictoryPresentation();
     const bool bWasInCombat = bInCombat;
-    bInCombat = false; bCombatStartPending = false; ++CombatGeneration;
+    bInCombat = false; bCombatStartPending = false; bTargetRefreshPending = false; ++CombatGeneration;
     if (SkillPresentation) SkillPresentation->Clear();
     DamageContributors.Empty();
     CancelAction(); CurrentTarget = nullptr;
+    TauntSource.Reset(); TauntRemaining = 0.f;
     // 전원 정지 후 준비 위치를 복구할 수 있게 전투 타일 점유를 먼저 반환한다.
     if (bWasInCombat)
     {
@@ -620,7 +657,16 @@ void ABattleUnitBase::StopCombat()
         else if (IsValid(CurrentTile) && CurrentTile->OccupiedUnit == this) CurrentTile->ClearTile();
     }
     for (const FPendingTileImpact& Impact : PendingTileImpacts)
-        for (const auto& Preview : Impact.PreviewSystems) if (UNiagaraComponent* Effect = Preview.Get()) Effect->DestroyComponent();
+        for (const auto& Preview : Impact.PreviewSystems)
+            if (UNiagaraComponent* Effect = Preview.Get())
+            {
+                if (IsAlive())
+                {
+                    Effect->SetAutoDestroy(true);
+                    Effect->Deactivate();
+                }
+                else Effect->DestroyComponent();
+            }
     PendingTileImpacts.Reset();
     TArray<FPendingProjectile> Removed = MoveTemp(Projectiles);
     for (const FPendingProjectile& Shot : Removed) ProjectileRemoved(Shot.Id, false);
@@ -690,8 +736,12 @@ void ABattleUnitBase::CancelAction(bool bRefundMana)
 {
     bOverrideAttackSwingSound = false;
     EndSkillVanish();
-    // 사망/전투 종료/라운드 초기화와 시전 취소 시 남은 반짝임도 즉시 정리한다.
-    if (IsValid(SkillCastEffect)) SkillCastEffect->DeactivateImmediate();
+    // Round-end particles finish naturally; combat interruptions still clear immediately.
+    if (IsValid(SkillCastEffect))
+    {
+        if (!bInCombat && IsAlive()) SkillCastEffect->Deactivate();
+        else SkillCastEffect->DeactivateImmediate();
+    }
     bSeparateSkillMontages = bSkillCastingStarted = bSkillReleaseStarted = false;
     ActiveSkillCastingMontage = nullptr;
     ActiveSkillReleaseMontage = nullptr;
@@ -714,15 +764,16 @@ void ABattleUnitBase::CancelAction(bool bRefundMana)
     if (CancelledSkill) { CancelledSkill->ClearExecution(); CancelledSkill->OnCastCancelled(CancelledId); }
     if (SkillPresentation) SkillPresentation->RefreshStates();
 }
-void ABattleUnitBase::Die()
+void ABattleUnitBase::Die(const FUnitDamageRequest* KillingDamage)
 {
     if (bIsDead) return;
     bIsDead = true; CurrentHP = 0.f;
+    TauntSource.Reset(); TauntRemaining = 0.f;
     StopVictoryPresentation();
     RefreshStatusPresentation();
     if (SkillPresentation) SkillPresentation->Clear();
     // 외부 사망 콜백이 라운드를 종료하기 전에 관여 기록을 한 번 확정한다.
-    NotifyKillParticipants();
+    NotifyKillParticipants(KillingDamage);
     const bool bRemovedDeathModifiers = ActiveModifiers.RemoveAll([](const FUnitTimedModifier& Effect)
     {
         return Effect.Modifier.bRemoveOnDeath;
@@ -753,7 +804,7 @@ void ABattleUnitBase::Die()
     OnUnitDied.Broadcast(this);
 }
 
-void ABattleUnitBase::NotifyKillParticipants()
+void ABattleUnitBase::NotifyKillParticipants(const FUnitDamageRequest* KillingDamage)
 {
     // 먼저 비워서 알림 도중의 재진입/같은 사망의 재전달로 중복 집계하지 않게 한다.
     const TMap<TWeakObjectPtr<ABattleUnitBase>, int32> Contributors = MoveTemp(DamageContributors);
@@ -769,7 +820,7 @@ void ABattleUnitBase::NotifyKillParticipants()
         {
             if (!bInCombat || CombatGeneration != DefeatedGeneration || !Contributor->bInCombat
                 || Contributor->CombatGeneration != Entry.Value) break;
-            Skill->OnKillParticipation(this);
+            Skill->OnKillParticipation(this, KillingDamage);
         }
     }
 }
@@ -792,6 +843,25 @@ void ABattleUnitBase::RefreshShieldTotal()
     OnShieldChanged.Broadcast(this);
     if (SkillPresentation) SkillPresentation->RefreshStates();
 }
+ABattleUnitBase* ABattleUnitBase::GetTauntSource() const
+{
+    ABattleUnitBase* Source = TauntSource.Get();
+    return bInCombat && IsAlive() && TauntRemaining > 0.f && IsEnemyAttackTarget(Source) ? Source : nullptr;
+}
+
+bool ABattleUnitBase::ApplyTaunt(ABattleUnitBase* Source, float Duration)
+{
+    if (!bInCombat || !IsAlive() || !IsEnemyAttackTarget(Source) || Source->GetWorld() != GetWorld()
+        || Positive(Duration) <= 0.f) return false;
+    // 나중에 적중한 도발이 대상을 교체한다. 이미 시작한 스킬/발사된 투사체는 취소하지 않는다.
+    TauntSource = Source;
+    TauntRemaining = Positive(Duration);
+    if (ActionState == EUnitActionState::Moving || ActionState == EUnitActionState::BasicAttack) CancelAction();
+    UnreachableTargets.Reset(); RetargetTimer = 0.f;
+    FindTarget();
+    return true;
+}
+
 bool ABattleUnitBase::AddShield(FName EffectId, float Amount, float Duration)
 {
     if (!bInCombat || !IsAlive() || EffectId.IsNone() || Positive(Amount) <= 0.f || Positive(Duration) <= 0.f) return false;
@@ -999,7 +1069,7 @@ FUnitDamageResult ABattleUnitBase::ReceiveDamage(const FUnitDamageRequest& Reque
     if (Result.ShieldDamage + Result.HealthDamage > 0.f && IsValid(Contributor) && Contributor->bInCombat
         && Contributor->TeamType != TeamType && Contributor->GetWorld() == GetWorld())
         DamageContributors.Add(TWeakObjectPtr<ABattleUnitBase>(Contributor), Contributor->CombatGeneration);
-    if (Result.bKilled) Die();
+    if (Result.bKilled) Die(&Request);
     // 원자적 체력 갱신을 마친 뒤 트리거의 추가 피해는 별도 요청으로 허용한다.
     bResolvingDamage = false;
     RefreshShieldTotal();
@@ -1319,6 +1389,16 @@ void ABattleUnitBase::Tick(float DeltaSeconds)
     if (!bInCombat || !IsAlive()) return;
     AttackCooldown = FMath::Max(0.f, AttackCooldown - DeltaSeconds);
     RetargetTimer = FMath::Max(0.f, RetargetTimer - DeltaSeconds);
+    if (TauntRemaining > 0.f)
+    {
+        TauntRemaining = FMath::Max(0.f, TauntRemaining - DeltaSeconds);
+        if (!GetTauntSource())
+        {
+            TauntSource.Reset(); TauntRemaining = 0.f;
+            UnreachableTargets.Reset(); RetargetTimer = 0.f;
+            FindTarget();
+        }
+    }
     TickAction(DeltaSeconds);
     if (bInCombat && IsAlive()) Think();
 }
@@ -1353,16 +1433,22 @@ bool ABattleUnitBase::IsInRange(const ABattleUnitBase* Target, int32 Range) cons
 void ABattleUnitBase::FindTarget()
 {
     ABattleUnitBase* OldTarget = CurrentTarget;
-    CurrentTarget = nullptr;
+    ABattleUnitBase* ForcedTarget = GetTauntSource();
+    CurrentTarget = ForcedTarget;
     const bool bCompareRoutes = Definition.BasicAttack.Delivery == EUnitAttackDelivery::Melee && IsValid(BoardManager);
     int32 BestSteps = MAX_int32;
     int32 BestDistance = MAX_int32;
-    TArray<ABoardTile*> Path;
-    for (int32 Index = 0; Index < CombatRoster.Num(); ++Index)
+    const bool bHasInRangeEnemy = !ForcedTarget && CombatRoster.ContainsByPredicate([this](const ABattleUnitBase* Unit)
+        { return IsEnemyAttackTarget(Unit) && IsInRange(Unit, FinalStats.AttackRange); });
+    TMap<ABoardTile*, int32> Distances;
+    if (!ForcedTarget && bCompareRoutes && !bHasInRangeEnemy) BoardManager->BuildCombatDistanceMap(this, Distances);
+    int32 OldTargetSteps = MAX_int32;
+    for (int32 Index = 0; !ForcedTarget && Index < CombatRoster.Num(); ++Index)
     {
         ABattleUnitBase* Unit = CombatRoster[Index];
         if (!IsEnemyAttackTarget(Unit)) continue;
         const int32 Distance = HexDistance(CurrentTile, Unit->CurrentTile);
+        if (bCompareRoutes && bHasInRangeEnemy && Distance > FinalStats.AttackRange) continue;
         // 예전에 길이 막혔어도 현재 사거리 안으로 들어온 적은 즉시 공격 후보로 복귀한다.
         if (UnreachableTargets.Contains(Index) && Distance > FinalStats.AttackRange) continue;
         int32 Steps = Distance;
@@ -1370,8 +1456,15 @@ void ABattleUnitBase::FindTarget()
         {
             // 실제 보드에서 점유/예약을 피해 사거리까지 가는 칸 수를 비교한다.
             if (Distance <= FinalStats.AttackRange) Steps = 0;
-            else Steps = BoardManager->FindPathToAttackRange(this, Unit, Path) ? Path.Num() : MAX_int32;
+            else
+            {
+                Steps = MAX_int32;
+                for (const auto& Entry : Distances)
+                    if (Entry.Value < Steps && HexDistance(Entry.Key, Unit->CurrentTile) <= FinalStats.AttackRange)
+                        Steps = Entry.Value;
+            }
         }
+        if (Unit == OldTarget) OldTargetSteps = Steps;
         if (Steps > BestSteps) continue;
         if (Steps == BestSteps)
         {
@@ -1383,6 +1476,10 @@ void ABattleUnitBase::FindTarget()
         BestDistance = Distance;
         CurrentTarget = Unit;
     }
+    // In-range enemies always win; otherwise require a two-step improvement to change pursuit.
+    if (!ForcedTarget && bCompareRoutes && BestSteps > 0 && IsEnemyAttackTarget(OldTarget)
+        && OldTargetSteps < MAX_int32 && OldTargetSteps - BestSteps < 2)
+        CurrentTarget = OldTarget;
     if (OldTarget != CurrentTarget)
     {
         for (int32 Index = 0; Index < SkillInstances.Num(); ++Index)
@@ -1393,7 +1490,13 @@ void ABattleUnitBase::FindTarget()
 void ABattleUnitBase::Think()
 {
     if (IsStunned() || ActionState != EUnitActionState::Idle) return;
-    if (!IsEnemyAttackTarget(CurrentTarget))
+    ABattleUnitBase* ForcedTarget = GetTauntSource();
+    if (bTargetRefreshPending || (ForcedTarget && CurrentTarget != ForcedTarget))
+    {
+        bTargetRefreshPending = false;
+        FindTarget();
+    }
+    else if (!IsEnemyAttackTarget(CurrentTarget))
     {
         if (!CurrentTarget && RetargetTimer > 0.f) return;
         RetargetTimer = 0.f;
@@ -1427,7 +1530,11 @@ void ABattleUnitBase::Think()
     if (Path == EUnitPathResult::AlreadyInRange) { TryBasicAttack(); return; }
     // 길이 막혔을 때만 재시도를 늦춘다. 타일에 도착하면 같은 틱에 다음 칸을 예약할 수 있다.
     if (Path != EUnitPathResult::ReservedStep)
-        RetargetTimer = FMath::Max(0.05f, Positive(CombatPolicy.RetargetInterval));
+    {
+        const float RetryInterval = FMath::Max(0.05f, Positive(CombatPolicy.RetargetInterval));
+        RetargetTimer = Path == EUnitPathResult::TemporarilyBlocked && BlockedSeconds < 0.25f
+            ? FMath::Min(0.15f, RetryInterval) : RetryInterval;
+    }
     if (Path == EUnitPathResult::ReservedStep)
     {
         // 예약은 보드가 수행하고 유닛은 예약된 인접 빈 타일로만 이동한다.
@@ -1575,6 +1682,8 @@ bool ABattleUnitBase::CommitAttackHit(int32 ActionId)
         for (UUnitSkillBase* Skill : SkillInstances) Skill->OnBasicAttackReleased();
         if (SkillPresentation) SkillPresentation->Play(ReleaseCue);
         TGuardValue<bool> Guard(bMeleePrimaryResolving, true);
+        if (!bInstant)
+            for (UUnitSkillBase* Skill : SkillInstances) Skill->PrepareBasicAttackImpact(Target,Damage);
         const FUnitDamageResult Result = Target->ReceiveDamage(Damage);
         if (bInstant && Result.bApplied && Definition.BasicAttack.BeamEffect)
         {
@@ -1707,7 +1816,7 @@ void ABattleUnitBase::TickAction(float Delta)
                 ActiveActionId = 0; ChangeAction(EUnitActionState::Idle);
                 // 예약한 한 칸을 끝낸 뒤 최신 점유 위치로 다시 선정한다. 이동 도중 목표를 바꾸지 않는다.
                 UnreachableTargets.Reset(); RetargetTimer = 0.f;
-                FindTarget();
+                bTargetRefreshPending = true;
             }
         }
         return;
@@ -1726,6 +1835,12 @@ void ABattleUnitBase::TickAction(float Delta)
     }
     else if (ActionState == EUnitActionState::Casting && SkillInstances.IsValidIndex(ActiveSkillIndex))
     {
+        if(!bActionCommitted)
+        {
+            const auto* Active=Cast<UUnitActiveSkill>(SkillInstances[ActiveSkillIndex]);
+            if(Active&&Active->bRetargetOnCastTargetDeath)TryRetargetCastingSkill();
+            if(ActiveActionId!=Id||ActionState!=EUnitActionState::Casting||!bInCombat)return;
+        }
         const FUnitSkillDefinition Skill = SkillInstances[ActiveSkillIndex]->Settings;
         if (bSeparateSkillMontages && !bSkillCastingStarted && ActionElapsed >= SkillCastingStartTime
             && ActionElapsed < ActionDuration)
@@ -1830,6 +1945,35 @@ bool ABattleUnitBase::TryCastSkill()
     if (ActiveActionId == CastId) { OnManaChanged.Broadcast(this); OnSkillStarted.Broadcast(this, CastId); }
     return true;
 }
+bool ABattleUnitBase::TryRetargetCastingSkill()
+{
+    if(ActionState!=EUnitActionState::Casting||bActionCommitted||!SkillInstances.IsValidIndex(ActiveSkillIndex))return false;
+    auto* Skill=Cast<UUnitActiveSkill>(SkillInstances[ActiveSkillIndex]);
+    if(!Skill||!Skill->bRetargetOnCastTargetDeath||!Skill->RequiresLivingCastTarget())return false;
+    const auto* Previous=ActionTarget.Get();
+    if(IsValid(Previous)&&Previous->IsAlive()&&Previous->bInCombat)return true;
+    auto* Replacement=Skill->SelectTarget();
+    const auto Eligible=[&](ABattleUnitBase* Unit)
+    {return IsEnemyAttackTarget(Unit)&&IsInRange(Unit,Skill->Settings.CastRange)&&Skill->CanUse(Unit);};
+    if(!Eligible(Replacement))
+    {
+        Replacement=nullptr;int32 BestDistance=MAX_int32;
+        // CurrentEnemy 방식은 기존 CurrentTarget만 반환하므로 사망 시 직접 새 후보를 찾는다.
+        for(ABattleUnitBase* Unit:CombatRoster)
+            if(Eligible(Unit))
+            {
+                const int32 Distance=HexDistance(CurrentTile,Unit->CurrentTile);
+                if(Distance<BestDistance){Replacement=Unit;BestDistance=Distance;}
+            }
+    }
+    if(!Replacement)return false;
+    const int32 CastId=ActiveActionId;
+    ActionTarget=Replacement;CurrentTarget=Replacement;
+    FaceLocation(*this,Replacement->GetActorLocation());
+    Skill->PrepareCast(Replacement,CastId);
+    return ActiveActionId==CastId&&ActionState==EUnitActionState::Casting&&bInCombat&&IsAlive();
+}
+
 bool ABattleUnitBase::CommitSkillEffect(int32 ActionId)
 {
     if (!bInCombat || !IsAlive() || ActionState != EUnitActionState::Casting || ActiveActionId != ActionId || ActionId <= 0
@@ -1839,6 +1983,14 @@ bool ABattleUnitBase::CommitSkillEffect(int32 ActionId)
     // 자동 발동 모드에서 남아 있는 조기 Notify가 숫자로 지정한 선딜을 생략하지 못한다.
     if (bSeparateSkillTiming && !SkillInstances[ActiveSkillIndex]->Settings.bUseAnimNotify
         && ActionElapsed < ActionDuration) return false;
+    const auto* ActiveSkill=Cast<UUnitActiveSkill>(SkillInstances[ActiveSkillIndex]);
+    if(ActiveSkill&&ActiveSkill->bRetargetOnCastTargetDeath&&ActiveSkill->RequiresLivingCastTarget()
+        && !TryRetargetCastingSkill())
+    {
+        // 대상 없이 마나만 소모하지 않는다. 다음 유효한 시전 기회에 다시 사용한다.
+        if(ActiveActionId==ActionId&&ActionState==EUnitActionState::Casting)CancelAction(true);
+        return false;
+    }
     bActionCommitted = true;
     // 타격 성공뿐 아니라 대상 소멸로 불발된 경우에도 시전 중 발광을 즉시 정리한다.
     ON_SCOPE_EXIT { if (SkillPresentation) SkillPresentation->RefreshStates(); };
@@ -1850,7 +2002,7 @@ bool ABattleUnitBase::CommitSkillEffect(int32 ActionId)
         SkillRecoveryEndTime = (bNotify ? ActionElapsed : FMath::Min(ActionElapsed, ActionDuration)) + SkillRecoverySeconds;
     }
     ABattleUnitBase* Target = ActionTarget.Get();
-    // 시전 대상이 사망해도 자동 이전하지 않는다. 일반 시전 불발은 마나 미환불이 임시 정책이다.
+    // 자동 이전을 사용하지 않는 기존 스킬의 대상 소멸 정책은 유지한다.
     if (SkillInstances[ActiveSkillIndex]->RequiresLivingCastTarget()
         && (!IsValid(Target) || !Target->IsAlive() || !Target->bInCombat)) return false;
     ExecuteSkill(SkillInstances[ActiveSkillIndex]->Settings, Target, ActionId);

@@ -4,6 +4,8 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/BillboardComponent.h"
 #include "NiagaraComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "GameFramework/PlayerController.h"
 
 namespace UnitStatusPresentation
 {
@@ -34,6 +36,21 @@ bool ABattleUnitBase::HasMagicResistBreak() const
 
 void ABattleUnitBase::RefreshStatusPresentation()
 {
+    if (StatusVisualRoot)
+    {
+        // 위치·크기는 BP 설정을 유지하고, 아이콘의 좌우 축만 유닛 회전에서 분리한다.
+        FVector ScreenRight = FVector::ForwardVector;
+        if (const APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+        {
+            FVector ViewLocation; FRotator ViewRotation;
+            PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+            ScreenRight = FRotationMatrix(ViewRotation).GetUnitAxis(EAxis::Y);
+            ScreenRight.Z = 0.f;
+            if (!ScreenRight.Normalize()) ScreenRight = FVector::ForwardVector;
+        }
+        StatusVisualRoot->SetAbsolute(false, true, false);
+        StatusVisualRoot->SetWorldRotation(FRotationMatrix::MakeFromXZ(ScreenRight, FVector::UpVector).Rotator());
+    }
     if (ArmorBreakIcon) ArmorBreakIcon->SetHiddenInGame(!HasArmorBreak());
     if (MagicResistBreakIcon) MagicResistBreakIcon->SetHiddenInGame(!HasMagicResistBreak());
     const bool bStunned = bInCombat && IsAlive() && IsStunned();
@@ -74,16 +91,21 @@ void ABattleUnitBase::RefreshStatusPresentation()
     }
 }
 
-float ABattleUnitBase::PlayVictoryAnimation(float DurationSeconds)
+float ABattleUnitBase::PlayVictoryAnimation(float DurationSeconds, bool bLoopUntilStopped)
 {
     UAnimMontage* Montage = Definition.Animations.VictoryMontage;
     UAnimInstance* Anim = Body ? Body->GetAnimInstance() : nullptr;
     if (!IsAlive() || bInCombat || ActionState != EUnitActionState::Idle || !Montage || !Anim) return 0.f;
-    if (ActiveVictoryMontage == Montage && VictoryPresentationRemaining > 0.f) return 0.f;
+    if (ActiveVictoryMontage == Montage && IsVictoryAnimationActive())
+    {
+        bLoopVictoryPresentation |= bLoopUntilStopped;
+        return 0.f;
+    }
     StopVictoryPresentation();
     const float Played = Anim->Montage_Play(Montage);
     if (Played <= 0.f) return 0.f;
     ActiveVictoryMontage = Montage;
+    bLoopVictoryPresentation = bLoopUntilStopped;
     VictoryPresentationRemaining = FMath::IsFinite(DurationSeconds) && DurationSeconds > 0.f ? DurationSeconds : Played;
     UnitStatusPresentation::LoopSections(Anim, Montage);
     return Played;
@@ -95,14 +117,15 @@ void ABattleUnitBase::StopVictoryPresentation()
         if (UAnimInstance* Anim = Body->GetAnimInstance()) Anim->Montage_Stop(0.1f, ActiveVictoryMontage);
     ActiveVictoryMontage = nullptr;
     VictoryPresentationRemaining = 0.f;
+    bLoopVictoryPresentation = false;
 }
 
 void ABattleUnitBase::TickStatusPresentation(float Delta)
 {
     RefreshStatusPresentation();
-    if (VictoryPresentationRemaining <= 0.f) return;
-    VictoryPresentationRemaining -= Delta;
-    if (VictoryPresentationRemaining <= 0.f || !IsAlive() || bInCombat || ActionState != EUnitActionState::Idle)
+    if (!IsVictoryAnimationActive()) return;
+    if (!bLoopVictoryPresentation) VictoryPresentationRemaining -= Delta;
+    if ((!bLoopVictoryPresentation && VictoryPresentationRemaining <= 0.f) || !IsAlive() || bInCombat || ActionState != EUnitActionState::Idle)
     { StopVictoryPresentation(); return; }
     if (Body)
         if (UAnimInstance* Anim = Body->GetAnimInstance())
